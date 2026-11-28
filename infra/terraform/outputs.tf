@@ -6,12 +6,20 @@ output "app_cloudfront_domain" {
   value = aws_cloudfront_distribution.app.domain_name
 }
 
+output "app_cloudfront_url" {
+  value = "https://${aws_cloudfront_distribution.app.domain_name}"
+}
+
 output "app_cloudfront_distribution_id" {
   value = aws_cloudfront_distribution.app.id
 }
 
 output "flagsmith_cloudfront_domain" {
   value = aws_cloudfront_distribution.flagsmith.domain_name
+}
+
+output "flagsmith_cloudfront_url" {
+  value = "https://${aws_cloudfront_distribution.flagsmith.domain_name}"
 }
 
 output "frontend_bucket" {

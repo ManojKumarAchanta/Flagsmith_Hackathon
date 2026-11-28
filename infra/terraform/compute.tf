@@ -56,7 +56,6 @@ resource "aws_lambda_function" "api" {
       ADMIN_KEY                  = var.admin_key
       ORIGIN_VERIFY_SECRET       = var.origin_verify_secret
       ORIGIN_VERIFY_REQUIRED     = "true"
-      APP_ORIGIN                 = "https://${var.app_origin_domain}"
       FLAGSMITH_API_URL          = "http://${aws_instance.flagsmith.private_ip}:8001/api/v1/"
       FLAGSMITH_ENVIRONMENT_KEY  = var.flagsmith_environment_key
       ROLLOUT_SALT               = var.origin_verify_secret
@@ -91,7 +90,6 @@ resource "aws_lambda_function" "ops" {
       JWT_SECRET                = var.jwt_secret
       ADMIN_KEY                 = var.admin_key
       ORIGIN_VERIFY_SECRET      = var.origin_verify_secret
-      APP_ORIGIN                = "https://${var.app_origin_domain}"
       FLAGSMITH_API_URL         = "http://${aws_instance.flagsmith.private_ip}:8001/api/v1/"
       FLAGSMITH_ENVIRONMENT_KEY = var.flagsmith_environment_key
       ROLLOUT_SALT              = var.origin_verify_secret
@@ -123,7 +121,6 @@ resource "aws_lambda_function" "migrate" {
       JWT_SECRET           = var.jwt_secret
       ADMIN_KEY            = var.admin_key
       ORIGIN_VERIFY_SECRET = var.origin_verify_secret
-      APP_ORIGIN           = "https://${var.app_origin_domain}"
       ROLLOUT_SALT         = var.origin_verify_secret
     }
   }
@@ -133,11 +130,6 @@ resource "aws_lambda_function" "migrate" {
 resource "aws_apigatewayv2_api" "api" {
   name          = "${local.name}-api"
   protocol_type = "HTTP"
-  cors_configuration {
-    allow_origins = ["https://${var.app_origin_domain}"]
-    allow_methods = ["GET", "POST", "PATCH", "OPTIONS"]
-    allow_headers = ["authorization", "content-type", "x-admin-key", "x-origin-verify"]
-  }
 }
 
 resource "aws_apigatewayv2_integration" "api" {

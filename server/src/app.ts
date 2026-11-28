@@ -75,11 +75,13 @@ export async function buildApp(): Promise<FastifyInstance> {
     genReqId: () => randomUUID(),
   })
   await app.register(helmet)
-  await app.register(cors, {
-    origin: config.APP_ORIGIN,
-    methods: ['GET', 'POST', 'PATCH', 'OPTIONS'],
-    allowedHeaders: ['Authorization', 'Content-Type', 'X-Admin-Key', 'X-Origin-Verify'],
-  })
+  if (config.APP_ORIGIN) {
+    await app.register(cors, {
+      origin: config.APP_ORIGIN,
+      methods: ['GET', 'POST', 'PATCH', 'OPTIONS'],
+      allowedHeaders: ['Authorization', 'Content-Type', 'X-Admin-Key', 'X-Origin-Verify'],
+    })
+  }
   await app.register(rateLimit, { global: false })
   await app.register(jwt, { secret: config.JWT_SECRET })
   await app.register(swagger, {

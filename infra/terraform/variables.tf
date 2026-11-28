@@ -13,17 +13,10 @@ variable "environment" {
   default = "dev"
 }
 
-variable "app_origin_domain" {
-  type = string
-}
-
-variable "flagsmith_domain" {
-  type = string
-}
-
-variable "cloudfront_certificate_arn" {
+variable "flagsmith_base_host" {
   type        = string
-  description = "ACM certificate ARN in us-east-1 covering both CloudFront aliases"
+  description = "AWS-assigned CloudFront hostname, supplied by the deployment workflow after distribution creation"
+  default     = ""
 }
 
 variable "github_repository" {

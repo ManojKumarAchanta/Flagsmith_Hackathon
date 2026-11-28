@@ -20,10 +20,7 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     env:
-      TF_VAR_app_origin_domain: ${{ vars.APP_ORIGIN_DOMAIN }}
       TF_VAR_aws_region: ${{ vars.AWS_REGION || 'us-east-1' }}
-      TF_VAR_flagsmith_domain: ${{ vars.FLAGSMITH_DOMAIN }}
-      TF_VAR_cloudfront_certificate_arn: ${{ vars.CLOUDFRONT_CERTIFICATE_ARN }}
       TF_VAR_github_repository: ${{ github.repository }}
       TF_VAR_terraform_state_bucket: ${{ vars.TF_STATE_BUCKET }}
       TF_VAR_github_branch: main
@@ -60,12 +57,6 @@ jobs:
         working-directory: server
       - run: npm ci
         working-directory: client
-      - run: npm run build
-        working-directory: client
-        env:
-          VITE_API_BASE_URL: /svc/v1
-          VITE_FLAGSMITH_API_URL: https://${{ vars.FLAGSMITH_DOMAIN }}/api/v1/
-          VITE_FLAGSMITH_ENVIRONMENT_ID: ${{ vars.FLAGSMITH_ENVIRONMENT_ID }}
       - name: Initialize Terraform
         working-directory: infra/terraform
         run: >-
@@ -77,7 +68,31 @@ jobs:
           -backend-config="use_lockfile=true"
       - name: Apply infrastructure
         working-directory: infra/terraform
-        run: terraform apply -auto-approve
+        run: |
+          previous_flagsmith_host="$(terraform output -raw flagsmith_cloudfront_domain 2>/dev/null || true)"
+          if [ -n "$previous_flagsmith_host" ]; then
+            export TF_VAR_flagsmith_base_host="$previous_flagsmith_host"
+          fi
+          terraform apply -auto-approve
+          flagsmith_host="$(terraform output -raw flagsmith_cloudfront_domain)"
+          if [ "$previous_flagsmith_host" != "$flagsmith_host" ]; then
+            TF_VAR_flagsmith_base_host="$flagsmith_host" terraform apply -auto-approve
+          fi
+      - name: Read CloudFront URLs
+        id: cloudfront_urls
+        working-directory: infra/terraform
+        run: |
+          echo "app_url=$(terraform output -raw app_cloudfront_url)" >> "$GITHUB_OUTPUT"
+          flagsmith_url="$(terraform output -raw flagsmith_cloudfront_url)"
+          echo "flagsmith_url=$flagsmith_url" >> "$GITHUB_OUTPUT"
+          echo "flagsmith_api_url=$flagsmith_url/api/v1/" >> "$GITHUB_OUTPUT"
+      - name: Build frontend
+        working-directory: client
+        run: npm run build
+        env:
+          VITE_API_BASE_URL: /svc/v1
+          VITE_FLAGSMITH_API_URL: ${{ steps.cloudfront_urls.outputs.flagsmith_api_url }}
+          VITE_FLAGSMITH_ENVIRONMENT_ID: ${{ vars.FLAGSMITH_ENVIRONMENT_ID }}
       - name: Initialize databases
         working-directory: infra/terraform
         run: |
@@ -170,3 +185,7 @@ jobs:
           DISTRIBUTION_ID="$(terraform output -raw app_cloudfront_distribution_id)"
           aws s3 sync ../../client/dist "s3://${BUCKET}" --delete
           aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION_ID" --paths '/*'
+      - name: Show deployment URLs
+        run: |
+          echo "Frontend and API: ${{ steps.cloudfront_urls.outputs.app_url }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Flagsmith: ${{ steps.cloudfront_urls.outputs.flagsmith_url }}" >> "$GITHUB_STEP_SUMMARY"

@@ -8,7 +8,7 @@ const schema = z.object({
   ADMIN_KEY: z.string().min(16),
   ORIGIN_VERIFY_SECRET: z.string().min(16),
   ORIGIN_VERIFY_REQUIRED: z.enum(['true', 'false']).default('true'),
-  APP_ORIGIN: z.string().url(),
+  APP_ORIGIN: z.string().url().optional(),
   FLAGSMITH_API_URL: z.string().url().default('http://127.0.0.1:8000/api/v1/'),
   FLAGSMITH_ENVIRONMENT_KEY: z.string().optional().default(''),
   ROLLOUT_SALT: z.string().min(8),

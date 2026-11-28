@@ -1,3 +1,8 @@
+locals {
+  flagsmith_base_host     = var.flagsmith_base_host != "" ? var.flagsmith_base_host : "localhost:8000"
+  flagsmith_allowed_hosts = var.flagsmith_base_host != "" ? "${var.flagsmith_base_host},localhost" : "*"
+}
+
 resource "aws_s3_bucket" "frontend" {
   bucket = "${local.name}-frontend-${data.aws_caller_identity.current.account_id}"
 }
@@ -51,8 +56,8 @@ resource "aws_ssm_parameter" "flagsmith_env" {
   type        = "SecureString"
   value = join("\n", [
     "FLAGSMITH_IMAGE_TAG=${var.flagsmith_image_tag}",
-    "FLAGSMITH_DOMAIN=${var.flagsmith_domain}",
-    "FLAGSMITH_ALLOWED_HOSTS=${var.flagsmith_domain},${cidrhost(local.public_cidrs[0], 10)},localhost",
+    "FLAGSMITH_DOMAIN=${local.flagsmith_base_host}",
+    "FLAGSMITH_ALLOWED_HOSTS=${local.flagsmith_allowed_hosts}",
     "ORIGIN_VERIFY_SECRET=${var.origin_verify_secret}",
     "PREVENT_SIGNUP=${var.flagsmith_prevent_signup}",
     "ALLOW_REGISTRATION_WITHOUT_INVITE=${var.flagsmith_allow_registration_without_invite}",
@@ -144,7 +149,6 @@ resource "aws_cloudfront_function" "spa_rewrite" {
 resource "aws_cloudfront_distribution" "app" {
   enabled             = true
   default_root_object = "index.html"
-  aliases             = [var.app_origin_domain]
   origin {
     domain_name              = aws_s3_bucket.frontend.bucket_regional_domain_name
     origin_id                = "frontend-s3"
@@ -192,15 +196,12 @@ resource "aws_cloudfront_distribution" "app" {
     }
   }
   viewer_certificate {
-    acm_certificate_arn      = var.cloudfront_certificate_arn
-    ssl_support_method       = "sni-only"
-    minimum_protocol_version = "TLSv1.2_2021"
+    cloudfront_default_certificate = true
   }
 }
 
 resource "aws_cloudfront_distribution" "flagsmith" {
   enabled = true
-  aliases = [var.flagsmith_domain]
   origin {
     domain_name = aws_eip.flagsmith.public_dns
     origin_id   = "flagsmith-ec2"
@@ -230,9 +231,7 @@ resource "aws_cloudfront_distribution" "flagsmith" {
     }
   }
   viewer_certificate {
-    acm_certificate_arn      = var.cloudfront_certificate_arn
-    ssl_support_method       = "sni-only"
-    minimum_protocol_version = "TLSv1.2_2021"
+    cloudfront_default_certificate = true
   }
 }
 

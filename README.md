@@ -109,89 +109,108 @@ Run the relevant checks from the repository root:
 (cd infra/terraform && terraform fmt -check -recursive && terraform init -backend=false -input=false && terraform validate)
 ```
 
-## Deploy to AWS
+## Deploy to AWS with CloudFront URLs
 
-The deployment uses a CloudFront distribution for the frontend and API, a private PostgreSQL database, Lambda functions, and a Flagsmith EC2 instance. Provisioning can incur AWS charges; review the Terraform plan and budget before applying.
+No custom domain, DNS records, or ACM certificate are required. AWS assigns a default HTTPS CloudFront URL to each distribution:
 
-### 1. Prepare AWS, DNS, and certificates
+- The **app URL** serves the frontend and routes `/svc/*` to the backend API, so both use one hostname.
+- The **Flagsmith URL** belongs to a separate CloudFront distribution.
 
-1. Choose two DNS names, one for the app and one for Flagsmith (for example, `stage.example.com` and `flagsmith.example.com`).
-2. Request an ACM certificate in **us-east-1** covering both names and complete DNS validation. CloudFront requires the certificate to be in this region.
-3. Create an S3 bucket for Terraform state in your chosen AWS region. Keep public access blocked and versioning enabled. The bucket must exist before Terraform initialization.
-4. Configure AWS CLI credentials for the account that will perform the initial Terraform apply.
+After deployment, the workflow summary prints both URLs. Terraform also exposes `app_cloudfront_url` and `flagsmith_cloudfront_url`. AWS resources can incur charges; review the plan and the monthly budget before applying.
 
-### 2. Build the application and initialize Terraform
+### 1. Prepare AWS and the Terraform state bucket
+
+1. Create or choose an AWS account and configure AWS CLI credentials for the initial setup (for example, run `aws configure`).
+2. Choose an AWS region; `us-east-1` is the default.
+3. Create an S3 bucket for Terraform state in that region. Keep public access blocked, enable encryption and versioning, and note the bucket name. The bucket must exist before Terraform can initialize its remote backend.
+4. Confirm the GitHub repository name in `owner/repository` form and choose the email address for AWS budget alerts.
+
+### 2. Generate and store the deployment secrets
+
+Generate random values locally with `openssl rand -hex 32`. Use a separate value for each secret; do not reuse passwords or commit them to Git.
+
+| GitHub Actions secret | How to get it | Used for |
+|---|---|---|
+| `DB_PASSWORD` | Generate a random value locally. | Password for the application and Flagsmith PostgreSQL databases. |
+| `JWT_SECRET` | Generate a random value locally (at least 32 characters). | Signing user login tokens. |
+| `ADMIN_KEY` | Generate a separate random value locally (at least 16 characters). | Protecting administrative API operations. |
+| `ORIGIN_VERIFY_SECRET` | Generate a separate random value locally (at least 32 URL-safe characters; hex output works). | CloudFront-to-origin verification for the API and Flagsmith origin. |
+| `FLAGSMITH_DJANGO_SECRET` | Generate a separate random value locally (at least 32 URL-safe characters). | Flagsmith's Django application secret. |
+| `FLAGSMITH_WAREHOUSE_SECRET` | Generate a separate random value locally (at least 32 URL-safe characters). | Flagsmith analytics warehouse credential secret. |
+| `FLAGSMITH_ENVIRONMENT_KEY` | Create/get the **server-side environment key** in the Flagsmith environment after the first deployment; optional until Flagsmith is configured. | Server-side Flagsmith identity/flag synchronization. |
+
+For the one-time Terraform bootstrap, put the first six generated values in `infra/terraform/terraform.tfvars` along with the non-secret settings below. This file is git-ignored; keep it on your machine and never commit it. The Terraform state also contains sensitive infrastructure values, so the state bucket must remain private.
+
+```hcl
+aws_region             = "us-east-1"
+github_repository      = "OWNER/REPOSITORY"
+terraform_state_bucket = "YOUR_TERRAFORM_STATE_BUCKET"
+billing_email          = "you@example.com"
+
+db_password                = "YOUR_DB_PASSWORD"
+jwt_secret                 = "YOUR_JWT_SECRET"
+admin_key                  = "YOUR_ADMIN_KEY"
+origin_verify_secret       = "YOUR_ORIGIN_VERIFY_SECRET"
+flagsmith_django_secret    = "YOUR_FLAGSMITH_DJANGO_SECRET"
+flagsmith_warehouse_secret = "YOUR_FLAGSMITH_WAREHOUSE_SECRET"
+```
+
+### 3. Bootstrap AWS infrastructure and GitHub OIDC
+
+Build the Lambda bundles, then initialize and apply Terraform from the repository root:
 
 ```sh
 (cd server && npm ci && npm run build)
-(cd client && npm ci && npm run build)
 cd infra/terraform
 terraform init \
   -backend-config="bucket=YOUR_TERRAFORM_STATE_BUCKET" \
   -backend-config="key=stage/OWNER/REPOSITORY/terraform.tfstate" \
-  -backend-config="region=YOUR_AWS_REGION" \
+  -backend-config="region=us-east-1" \
   -backend-config="encrypt=true" \
   -backend-config="use_lockfile=true"
-```
-
-Create `infra/terraform/terraform.tfvars` (this file is git-ignored) with the following values:
-
-```hcl
-aws_region                 = "us-east-1"
-app_origin_domain          = "stage.example.com"
-flagsmith_domain           = "flagsmith.example.com"
-cloudfront_certificate_arn = "arn:aws:acm:us-east-1:ACCOUNT_ID:certificate/CERTIFICATE_ID"
-github_repository          = "OWNER/REPOSITORY"
-terraform_state_bucket     = "YOUR_TERRAFORM_STATE_BUCKET"
-billing_email              = "you@example.com"
-
-db_password                = "GENERATE_A_LONG_RANDOM_VALUE"
-jwt_secret                 = "GENERATE_AT_LEAST_32_RANDOM_CHARACTERS"
-admin_key                  = "GENERATE_AT_LEAST_16_RANDOM_CHARACTERS"
-origin_verify_secret       = "GENERATE_AT_LEAST_32_URL_SAFE_CHARACTERS"
-flagsmith_django_secret    = "GENERATE_AT_LEAST_32_URL_SAFE_CHARACTERS"
-flagsmith_warehouse_secret = "GENERATE_AT_LEAST_32_URL_SAFE_CHARACTERS"
-```
-
-Generate secret values locally (do not commit them), for example with `openssl rand -hex 32`. `flagsmith_environment_key` can be added after creating a Flagsmith environment; it defaults to empty.
-
-### 3. Create infrastructure and the GitHub deployment role
-
-```sh
 terraform plan
 terraform apply
 terraform output -raw github_actions_role_arn
 ```
 
-The initial apply is run from your AWS CLI identity. It creates the GitHub Actions OIDC provider and a role restricted to the configured repository and branch.
+This initial apply uses your AWS CLI credentials and creates the GitHub OIDC provider and deployment role. It also creates the CloudFront distributions. The deployment workflow then sets the Flagsmith hostname to its AWS-assigned CloudFront URL automatically.
 
-### 4. Configure GitHub Actions
+### 4. Add GitHub Actions variables and secrets
 
-In the repository's **Settings → Secrets and variables → Actions**, add these repository variables:
+In GitHub, open **Repository → Settings → Secrets and variables → Actions**. Add the values as **repository variables** or **repository secrets** as indicated:
 
-- `AWS_ROLE_ARN`: the `github_actions_role_arn` output
-- `AWS_REGION`: the Terraform region
-- `APP_ORIGIN_DOMAIN`: the app DNS name
-- `FLAGSMITH_DOMAIN`: the Flagsmith DNS name
-- `CLOUDFRONT_CERTIFICATE_ARN`: the us-east-1 certificate ARN
-- `TF_STATE_BUCKET`: the Terraform state bucket
-- `BILLING_EMAIL`: email address for the AWS budget alert
-- `FLAGSMITH_ENVIRONMENT_ID`: optional client environment ID, once configured
+| Name | Store as | Value/source |
+|---|---|---|
+| `AWS_ROLE_ARN` | Variable | Output from `terraform output -raw github_actions_role_arn`. |
+| `AWS_REGION` | Variable | The region used for Terraform and the state bucket; `us-east-1` if using the default. |
+| `TF_STATE_BUCKET` | Variable | Name of the pre-created private Terraform state bucket. |
+| `BILLING_EMAIL` | Variable | Your email address for the budget alert. |
+| `DB_PASSWORD` | Secret | Same value as `db_password` in the local Terraform tfvars file. |
+| `JWT_SECRET` | Secret | Same value as `jwt_secret` in the local Terraform tfvars file. |
+| `ADMIN_KEY` | Secret | Same value as `admin_key` in the local Terraform tfvars file. |
+| `ORIGIN_VERIFY_SECRET` | Secret | Same value as `origin_verify_secret` in the local Terraform tfvars file. |
+| `FLAGSMITH_DJANGO_SECRET` | Secret | Same value as `flagsmith_django_secret` in the local Terraform tfvars file. |
+| `FLAGSMITH_WAREHOUSE_SECRET` | Secret | Same value as `flagsmith_warehouse_secret` in the local Terraform tfvars file. |
 
-Add these repository secrets:
+`github_repository` and `github_branch` are supplied by the workflow/default configuration. **Do not add** `APP_ORIGIN_DOMAIN`, `FLAGSMITH_DOMAIN`, or `CLOUDFRONT_CERTIFICATE_ARN`; the deployment uses AWS-assigned CloudFront URLs.
 
-- `DB_PASSWORD`, `JWT_SECRET`, `ADMIN_KEY`, `ORIGIN_VERIFY_SECRET`
-- `FLAGSMITH_DJANGO_SECRET`, `FLAGSMITH_WAREHOUSE_SECRET`
-- `FLAGSMITH_ENVIRONMENT_KEY`: optional server-side environment key
+Do not create long-lived AWS access-key secrets for GitHub. The workflow uses GitHub OIDC and the `AWS_ROLE_ARN` variable to receive temporary AWS credentials.
 
-These values must match the corresponding values in `terraform.tfvars`. Optional Flagsmith registration variables are `FLAGSMITH_PREVENT_SIGNUP` and `FLAGSMITH_ALLOW_REGISTRATION_WITHOUT_INVITE`; optional budget configuration is `MONTHLY_BUDGET_USD`.
+Optional settings are repository variables: `MONTHLY_BUDGET_USD` (defaults to `25`), `FLAGSMITH_PREVENT_SIGNUP`, `FLAGSMITH_ALLOW_REGISTRATION_WITHOUT_INVITE`, and `FLAGSMITH_ENVIRONMENT_ID`. The environment ID is a client-side value, not a secret; get it from the Flagsmith environment after first deployment. Add `FLAGSMITH_ENVIRONMENT_KEY` as a repository **secret** after retrieving the server-side key from that environment.
 
-### 5. Deploy and configure DNS
+### 5. Run the deployment workflow
 
-Push the code to the configured branch, then run **Actions → Deploy → Run workflow**. Leave `bootstrap_demo_data` enabled to migrate the database, seed the full catalogue, create 6,000 demo users, assign experiment cohorts, and compute initial scores.
+Push the configured branch, then open **Actions → Deploy → Run workflow**. Leave `bootstrap_demo_data` enabled to migrate the database, seed the catalogue and 6,000 demo users, assign experiment cohorts, and compute initial scores.
 
-Create DNS records for both hostnames pointing to the Terraform outputs `app_cloudfront_domain` and `flagsmith_cloudfront_domain` (use your DNS provider's CloudFront alias/flattening record if required). Wait for DNS and certificate validation/propagation before testing the site.
+The workflow builds the backend and frontend, applies Terraform, configures the Flagsmith CloudFront hostname, publishes the frontend, and displays the app/API and Flagsmith URLs in the run summary. No DNS or certificate setup is needed. Open the app URL from the summary to use the application.
 
-For Flagsmith, open its DNS name, finish the initial setup, create a project/environment, then add its server-side environment key to GitHub secrets and its client environment ID to GitHub variables. Run the Deploy workflow again to publish those frontend values and refresh the Flagsmith deployment. The app/API can run without a Flagsmith environment key, but flag evaluation and identity synchronization will be unavailable.
+### 6. Configure Flagsmith (optional)
+
+Open the Flagsmith URL from the workflow summary and complete its initial setup. Create a project and environment, then add:
+
+1. Its **client environment ID** as the `FLAGSMITH_ENVIRONMENT_ID` repository variable.
+2. Its **server-side environment key** as the `FLAGSMITH_ENVIRONMENT_KEY` repository secret.
+
+Run the Deploy workflow again to publish the frontend client ID and refresh the Flagsmith service. The app and API work without these optional settings, but Flagsmith flag evaluation and server-side identity synchronization remain disabled.
 
 Terraform resources are grouped by concern in `infra/terraform/`: `network.tf`, `database.tf`, `compute.tf`, `edge.tf`, `flagsmith.tf`, `schedules.tf`, `github-oidc.tf`, `artifacts.tf`, and `outputs.tf`. All files remain in one root module so resource references and the deployment workflow stay straightforward.
