@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       run_migrations:
-        description: Invoke migrate Lambda after deploying backend packages
+        description: Run database migrations via migrate.py (async)
         type: boolean
         default: true
   workflow_call:
@@ -100,20 +100,15 @@ jobs:
           aws lambda wait function-updated \
             --function-name "${{ steps.tf.outputs.migrate_function }}"
 
-      - name: Run database migrations
+      - name: Run database migrations via migrate.py
         if: ${{ inputs.run_migrations }}
         run: |
-          aws lambda invoke \
+          python3 -m pip install -q boto3
+          python3 server/scripts/migrate.py \
+            --mode lambda \
+            --async \
             --function-name "${{ steps.tf.outputs.migrate_function }}" \
-            --cli-binary-format raw-in-base64-out \
-            --payload '{}' \
-            --query FunctionError \
-            --output text \
-            /tmp/migration-result.json > /tmp/migration-error.txt
-          cat /tmp/migration-result.json
-          if [ "$(cat /tmp/migration-error.txt)" != "None" ]; then
-            exit 1
-          fi
+            --region "${{ secrets.AWS_REGION || 'ap-southeast-2' }}"
 
       - name: Summary
         run: |
