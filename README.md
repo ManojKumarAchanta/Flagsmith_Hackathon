@@ -73,6 +73,7 @@ run_admin_job /admin/recompute-scores '{}'
 ```
 
 The seeded demo accounts use IDs `mock-user-000001` through `mock-user-006000`.
+These are synthetic users generated locally by the backend (the `seed` makes their generated activity and device assignments repeatable); they are not imported from an external user dataset. The 6,400 catalogue records come from the checked-in [`drama_catalogue.json`](./client/public/drama_catalogue.json).
 
 ### 4. Start the frontend
 
@@ -202,7 +203,7 @@ Optional settings are repository variables: `MONTHLY_BUDGET_USD` (defaults to `2
 
 ### 5. Run the deployment workflow
 
-Push the configured branch, then open **Actions → Deploy → Run workflow**. Leave `bootstrap_demo_data` enabled to migrate the database, seed the catalogue and 6,000 demo users, assign experiment cohorts, and compute initial scores.
+Push the configured branch, then open **Actions → Deploy → Run workflow**. Leave `bootstrap_demo_data` enabled to migrate the database, seed the catalogue and 6,000 synthetic demo users, assign experiment cohorts, and compute initial scores. The score recomputation can take several minutes on the small demo database instance; the ops Lambda uses a longer, bounded database timeout for this job.
 
 The workflow builds the backend and frontend, applies Terraform, configures the Flagsmith CloudFront hostname, publishes the frontend, and displays the app/API and Flagsmith URLs in the run summary. No DNS or certificate setup is needed. Open the app URL from the summary to use the application.
 

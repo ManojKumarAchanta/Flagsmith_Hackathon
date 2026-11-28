@@ -4,6 +4,8 @@ const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(3000),
   DATABASE_URL: z.string().url(),
+  DB_STATEMENT_TIMEOUT_MS: z.coerce.number().int().positive().default(20000),
+  DB_QUERY_TIMEOUT_MS: z.coerce.number().int().positive().default(25000),
   JWT_SECRET: z.string().min(32),
   ADMIN_KEY: z.string().min(16),
   ORIGIN_VERIFY_SECRET: z.string().min(16),

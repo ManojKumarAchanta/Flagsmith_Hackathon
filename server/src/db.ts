@@ -9,8 +9,8 @@ export const pool = new Pool({
   max: 1,
   idleTimeoutMillis: 10000,
   connectionTimeoutMillis: 3000,
-  statement_timeout: 20000,
-  query_timeout: 25000,
+  statement_timeout: config.DB_STATEMENT_TIMEOUT_MS,
+  query_timeout: config.DB_QUERY_TIMEOUT_MS,
   application_name: 'stage-api',
 })
 
