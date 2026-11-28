@@ -117,8 +117,7 @@ resource "aws_cloudfront_origin_request_policy" "api" {
         "Authorization",
         "Content-Type",
         "Origin",
-        "X-Admin-Key",
-        "X-Origin-Verify"
+        "X-Admin-Key"
       ]
     }
   }

@@ -126,5 +126,5 @@ variable "lambda_reserved_concurrency" {
 
 variable "db_backup_days" {
   type    = number
-  default = 3
+  default = 0
 }
