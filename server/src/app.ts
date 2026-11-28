@@ -15,6 +15,8 @@ import { checkFlagsmith, syncFlagsmithIdentity } from './flagsmith.js'
 import { saveEvent, engagementSummary, type MetricEventInput } from './metrics.js'
 import { twoProportionTest, welchTest } from './analytics-math.js'
 import { runOpsJob } from './ops.js'
+import { stableBucket } from './services/ops/seed.service.js'
+import { hashPassword, verifyPassword } from './utils/password.js'
 
 declare module 'fastify' {
   interface FastifyInstance {
@@ -46,7 +48,20 @@ const eventSchema = z.object({
   metadata: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
 })
 const eventBatchSchema = z.object({ events: z.array(eventSchema).min(1).max(500) })
-const loginSchema = z.object({ externalId: z.string().min(1).max(128) })
+const loginSchema = z.object({
+  externalId: z.string().min(1).max(128),
+  password: z.string().min(1).max(128).optional(),
+})
+const signupSchema = z.object({
+  externalId: z.string().min(3).max(128).regex(/^[a-zA-Z0-9._-]+$/, 'Only letters, numbers, ., _, - allowed').optional(),
+  name: z.string().trim().min(1).max(120),
+  email: z.string().trim().email().max(254).optional(),
+  password: z.string().min(6).max(128),
+  country: z.string().trim().min(2).max(80).default('India'),
+  region: z.string().trim().length(2).default('IN'),
+  language: z.string().trim().min(2).max(16).default('en-US'),
+  deviceType: z.enum(['mobile', 'tablet', 'desktop']).default('desktop'),
+})
 const preferencesSchema = z.object({ genrePreference: z.array(z.string().max(64)).max(20) })
 const rolloutSchema = z.object({
   base: z.enum(['total', 'active']).default('total'),
@@ -142,11 +157,68 @@ export async function buildApp(): Promise<FastifyInstance> {
   })
   app.get('/svc/v1/version', async () => ({ version: process.env.GIT_SHA ?? 'dev' }))
 
+  app.post('/svc/v1/auth/signup', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (request, reply) => {
+    const parsed = signupSchema.safeParse(request.body)
+    if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() })
+
+    const externalId = parsed.data.externalId?.trim() || `user-${randomUUID().slice(0, 8)}`
+    const existing = await db.selectFrom('users').select('id').where('external_id', '=', externalId).executeTakeFirst()
+    if (existing) return reply.code(409).send({ error: 'User ID already exists' })
+
+    const now = new Date()
+    const lastLogin = now.toISOString()
+    const passwordHash = hashPassword(parsed.data.password)
+    const createdUser = await db.insertInto('users').values({
+      external_id: externalId,
+      name: parsed.data.name,
+      email: parsed.data.email ?? null,
+      country: parsed.data.country,
+      region: parsed.data.region.toUpperCase(),
+      language: parsed.data.language,
+      device_type: parsed.data.deviceType,
+      last_login_at: now,
+      is_active: true,
+      segment: 'outside',
+      bucket: stableBucket(externalId),
+      segment_assigned_at: null,
+      genre_preference: [],
+      is_admin: false,
+      password_hash: passwordHash,
+    }).returningAll().executeTakeFirstOrThrow()
+
+    const sessionId = randomUUID()
+    await db.insertInto('sessions').values({
+      session_id: sessionId, user_id: createdUser.id, segment: createdUser.segment,
+      started_at: now, ended_at: null, active_seconds: 0, device_type: createdUser.device_type,
+    }).execute()
+    await syncFlagsmithIdentity({
+      userId: createdUser.external_id, segment: createdUser.segment,
+      country: createdUser.country, region: createdUser.region,
+      lastLogin, isActive: true, genrePreference: createdUser.genre_preference,
+    }).catch((error: unknown) => request.log.warn({ err: error }, 'Flagsmith identity sync failed'))
+
+    const token = await reply.jwtSign({ sub: createdUser.id, sessionId }, { expiresIn: '12h' })
+    return reply.code(201).send({
+      token,
+      user: {
+        userId: createdUser.external_id, name: createdUser.name, country: createdUser.country,
+        region: createdUser.region, language: createdUser.language, segment: createdUser.segment,
+        lastLogin, isActive: true, genrePreference: createdUser.genre_preference,
+      },
+      sessionId,
+    })
+  })
+
   app.post('/svc/v1/auth/login', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (request, reply) => {
     const parsed = loginSchema.safeParse(request.body)
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() })
     const user = await db.selectFrom('users').selectAll().where('external_id', '=', parsed.data.externalId).executeTakeFirst()
-    if (!user) return reply.code(401).send({ error: 'Invalid externalId' })
+    if (!user) return reply.code(401).send({ error: 'Invalid externalId or password' })
+    if (user.password_hash) {
+      if (!parsed.data.password || !verifyPassword(parsed.data.password, user.password_hash)) {
+        return reply.code(401).send({ error: 'Invalid externalId or password' })
+      }
+    }
 
     const now = new Date()
     const isActive = true
@@ -514,6 +586,227 @@ export async function buildApp(): Promise<FastifyInstance> {
       .select(['catalogue_items.item_key', 'catalogue_items.title', 'user_item_scores.score'])
       .where('user_item_scores.user_id', '=', user.id).orderBy('score', 'desc').limit(20).execute()
     return { userId: user.external_id, segment: user.segment, scores }
+  })
+
+  app.get('/svc/v1/admin/users', { preHandler: [requireAdmin] }, async (request, reply) => {
+    const parsed = z.object({
+      page: z.coerce.number().int().min(1).default(1),
+      limit: z.coerce.number().int().min(1).max(100).default(25),
+      segment: z.enum(['treatment', 'control', 'outside']).optional(),
+      isActive: z.enum(['true', 'false']).optional(),
+      region: z.string().length(2).optional(),
+      search: z.string().max(128).optional(),
+    }).safeParse(request.query)
+    if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() })
+
+    const { page, limit, segment, isActive, region, search } = parsed.data
+    const offset = (page - 1) * limit
+    const searchTerm = search?.trim() ? `%${search.trim()}%` : null
+
+    const applyFilters = <T extends ReturnType<typeof db.selectFrom<'users'>>>(query: T) => {
+      let filtered = query
+      if (segment) filtered = filtered.where('segment', '=', segment) as T
+      if (isActive !== undefined) filtered = filtered.where('is_active', '=', isActive === 'true') as T
+      if (region) filtered = filtered.where('region', '=', region.toUpperCase()) as T
+      if (searchTerm) {
+        filtered = filtered.where((eb) => eb.or([
+          eb('external_id', 'ilike', searchTerm),
+          eb('name', 'ilike', searchTerm),
+        ])) as T
+      }
+      return filtered
+    }
+
+    const [users, countRow, summaryResult] = await Promise.all([
+      applyFilters(db.selectFrom('users'))
+        .selectAll()
+        .orderBy('external_id', 'asc')
+        .limit(limit)
+        .offset(offset)
+        .execute(),
+      applyFilters(db.selectFrom('users'))
+        .select(({ fn }) => fn.countAll<string>().as('count'))
+        .executeTakeFirstOrThrow(),
+      sql<{
+        total_users: string
+        active_users: string
+        treatment_users: string
+        control_users: string
+        outside_users: string
+      }>`
+        SELECT
+          count(*)::bigint AS total_users,
+          count(*) FILTER (WHERE is_active)::bigint AS active_users,
+          count(*) FILTER (WHERE segment = 'treatment')::bigint AS treatment_users,
+          count(*) FILTER (WHERE segment = 'control')::bigint AS control_users,
+          count(*) FILTER (WHERE segment = 'outside')::bigint AS outside_users
+        FROM users
+      `.execute(db),
+    ])
+
+    const userIds = users.map((user) => user.id)
+    const [sessionRows, eventRows] = userIds.length
+      ? await Promise.all([
+          db.selectFrom('sessions')
+            .select(({ fn }) => [
+              'user_id',
+              fn.countAll<string>().as('session_count'),
+              fn.sum<string>('active_seconds').as('total_active_seconds'),
+            ])
+            .where('user_id', 'in', userIds)
+            .groupBy('user_id')
+            .execute(),
+          db.selectFrom('events')
+            .select(({ fn }) => [
+              'user_id',
+              fn.countAll<string>().as('event_count'),
+              fn.max('occurred_at').as('last_event_at'),
+            ])
+            .where('user_id', 'in', userIds)
+            .groupBy('user_id')
+            .execute(),
+        ])
+      : [[], []]
+
+    const sessionsByUser = new Map(sessionRows.map((row) => [row.user_id, row]))
+    const eventsByUser = new Map(eventRows.map((row) => [row.user_id, row]))
+    const total = Number(countRow.count)
+    const summaryRow = summaryResult.rows[0]
+
+    return {
+      users: users.map((user) => {
+        const sessionStats = sessionsByUser.get(user.id)
+        const eventStats = eventsByUser.get(user.id)
+        return {
+          externalId: user.external_id,
+          name: user.name,
+          email: user.email,
+          country: user.country,
+          region: user.region,
+          language: user.language,
+          deviceType: user.device_type,
+          segment: user.segment,
+          isActive: user.is_active,
+          isAdmin: user.is_admin,
+          hasPassword: Boolean(user.password_hash),
+          lastLoginAt: user.last_login_at,
+          bucket: user.bucket,
+          genrePreference: user.genre_preference,
+          sessionCount: Number(sessionStats?.session_count ?? 0),
+          totalActiveSeconds: Number(sessionStats?.total_active_seconds ?? 0),
+          eventCount: Number(eventStats?.event_count ?? 0),
+          lastEventAt: eventStats?.last_event_at ?? null,
+        }
+      }),
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.max(1, Math.ceil(total / limit)),
+      },
+      summary: {
+        totalUsers: Number(summaryRow?.total_users ?? 0),
+        activeUsers: Number(summaryRow?.active_users ?? 0),
+        treatmentUsers: Number(summaryRow?.treatment_users ?? 0),
+        controlUsers: Number(summaryRow?.control_users ?? 0),
+        outsideUsers: Number(summaryRow?.outside_users ?? 0),
+      },
+    }
+  })
+
+  app.get<{ Params: { userId: string } }>('/svc/v1/admin/users/:userId/activity', { preHandler: [requireAdmin] }, async (request, reply) => {
+    const parsed = z.object({
+      limit: z.coerce.number().int().min(1).max(200).default(50),
+    }).safeParse(request.query)
+    if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() })
+
+    const user = await db.selectFrom('users').selectAll().where('external_id', '=', request.params.userId).executeTakeFirst()
+    if (!user) return reply.code(404).send({ error: 'User not found' })
+
+    const [sessions, events, eventStatsResult, sessionStatsResult] = await Promise.all([
+      db.selectFrom('sessions')
+        .select(['session_id', 'segment', 'started_at', 'ended_at', 'active_seconds', 'device_type'])
+        .where('user_id', '=', user.id)
+        .orderBy('started_at', 'desc')
+        .limit(20)
+        .execute(),
+      db.selectFrom('events')
+        .select(['event_id', 'session_id', 'event_type', 'rail_id', 'item_key', 'media_type', 'occurred_at', 'metadata'])
+        .where('user_id', '=', user.id)
+        .orderBy('occurred_at', 'desc')
+        .limit(parsed.data.limit)
+        .execute(),
+      sql<{
+        event_count: string
+        impression_count: string
+        click_count: string
+        detail_open_count: string
+      }>`
+        SELECT
+          count(*)::bigint AS event_count,
+          count(*) FILTER (WHERE event_type = 'tile_impression')::bigint AS impression_count,
+          count(*) FILTER (WHERE event_type = 'tile_click')::bigint AS click_count,
+          count(*) FILTER (WHERE event_type = 'detail_open')::bigint AS detail_open_count
+        FROM events
+        WHERE user_id = ${user.id}
+      `.execute(db),
+      sql<{
+        session_count: string
+        total_active_seconds: string
+      }>`
+        SELECT
+          count(*)::bigint AS session_count,
+          coalesce(sum(active_seconds), 0)::bigint AS total_active_seconds
+        FROM sessions
+        WHERE user_id = ${user.id}
+      `.execute(db),
+    ])
+
+    const eventStats = eventStatsResult.rows[0]
+    const sessionStats = sessionStatsResult.rows[0]
+
+    return {
+      user: {
+        externalId: user.external_id,
+        name: user.name,
+        country: user.country,
+        region: user.region,
+        language: user.language,
+        deviceType: user.device_type,
+        segment: user.segment,
+        isActive: user.is_active,
+        isAdmin: user.is_admin,
+        lastLoginAt: user.last_login_at,
+        bucket: user.bucket,
+        genrePreference: user.genre_preference,
+      },
+      stats: {
+        sessionCount: Number(sessionStats?.session_count ?? 0),
+        totalActiveSeconds: Number(sessionStats?.total_active_seconds ?? 0),
+        eventCount: Number(eventStats?.event_count ?? 0),
+        impressionCount: Number(eventStats?.impression_count ?? 0),
+        clickCount: Number(eventStats?.click_count ?? 0),
+        detailOpenCount: Number(eventStats?.detail_open_count ?? 0),
+      },
+      sessions: sessions.map((session) => ({
+        sessionId: session.session_id,
+        segment: session.segment,
+        startedAt: session.started_at,
+        endedAt: session.ended_at,
+        activeSeconds: session.active_seconds,
+        deviceType: session.device_type,
+      })),
+      events: events.map((event) => ({
+        eventId: event.event_id,
+        sessionId: event.session_id,
+        eventType: event.event_type,
+        railId: event.rail_id,
+        itemKey: event.item_key,
+        mediaType: event.media_type,
+        occurredAt: event.occurred_at,
+        metadata: event.metadata,
+      })),
+    }
   })
 
   app.setErrorHandler((error, request, reply) => {

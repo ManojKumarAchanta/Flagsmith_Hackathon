@@ -22,6 +22,7 @@ export interface Database {
     segment_assigned_at: Timestamp | null
     genre_preference: Generated<string[]>
     is_admin: Generated<boolean>
+    password_hash: Generated<string | null>
   }
   catalogue_items: {
     item_key: string

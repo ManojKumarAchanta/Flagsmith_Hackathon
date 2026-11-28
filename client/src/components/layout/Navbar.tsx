@@ -13,6 +13,7 @@ export function Navbar() {
       <div className="flex items-center gap-4">
         <Link to="/search" className="text-sm hover:text-muted">Search</Link>
         <Link to="/analytics" className="hidden text-sm hover:text-muted sm:block">Analytics</Link>
+        <Link to="/admin/users" className="text-sm hover:text-muted">Users & Activity</Link>
         {user && <button onClick={() => { dispatch(logout()); navigate('/login') }} className="rounded-full bg-elevated px-3 py-1 text-sm">{user.name}</button>}
       </div>
     </nav>
