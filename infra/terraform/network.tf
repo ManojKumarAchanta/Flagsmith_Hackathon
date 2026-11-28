@@ -83,14 +83,14 @@ resource "aws_security_group" "flagsmith" {
   vpc_id = aws_vpc.main.id
   ingress {
     protocol        = "tcp"
-    from_port       = 8001
-    to_port         = 8001
+    from_port       = 8000
+    to_port         = 8000
     prefix_list_ids = [data.aws_ec2_managed_prefix_list.cloudfront.id]
   }
   ingress {
     protocol        = "tcp"
     from_port       = 8000
-    to_port         = 8000
+    to_port         = 8001
     security_groups = [aws_security_group.lambda.id]
   }
   egress {
