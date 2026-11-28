@@ -10,8 +10,10 @@ import {
   MIGRATIONS_TABLE,
   USER_PASSWORDS_VERSION,
 } from '../constants/database.constants.js'
-import { pool } from '../db.js'
 import type { MigrationResult } from '../types/lambda.types.js'
+
+const MIGRATION_STATEMENT_TIMEOUT_MS = 300_000
+const MIGRATION_QUERY_TIMEOUT_MS = 305_000
 
 const MIGRATIONS = [
   { version: INITIAL_SCHEMA_VERSION, sql: initialSchema },
@@ -23,7 +25,12 @@ async function ensureFlagsmithDatabase(): Promise<void> {
   const adminDatabaseUrl = new URL(config.DATABASE_URL)
   adminDatabaseUrl.pathname = `/${ADMIN_DB_NAME}`
 
-  const adminClient = new Client({ connectionString: adminDatabaseUrl.toString() })
+  const adminClient = new Client({
+    connectionString: adminDatabaseUrl.toString(),
+    connectionTimeoutMillis: 10_000,
+    statement_timeout: MIGRATION_STATEMENT_TIMEOUT_MS,
+    query_timeout: MIGRATION_QUERY_TIMEOUT_MS,
+  })
   await adminClient.connect()
   try {
     const existing = await adminClient.query(
@@ -42,7 +49,14 @@ async function ensureFlagsmithDatabase(): Promise<void> {
 export const handler: Handler<unknown, MigrationResult> = async () => {
   await ensureFlagsmithDatabase()
 
-  const connection = await pool.connect()
+  const connection = new Client({
+    connectionString: config.DATABASE_URL,
+    connectionTimeoutMillis: 10_000,
+    statement_timeout: MIGRATION_STATEMENT_TIMEOUT_MS,
+    query_timeout: MIGRATION_QUERY_TIMEOUT_MS,
+    application_name: 'stage-migrate',
+  })
+  await connection.connect()
   try {
     await connection.query(
       `CREATE TABLE IF NOT EXISTS ${MIGRATIONS_TABLE} (version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`,
@@ -58,7 +72,6 @@ export const handler: Handler<unknown, MigrationResult> = async () => {
 
       await connection.query('BEGIN')
       try {
-        await connection.query("SET LOCAL statement_timeout = '300000'")
         await connection.query(migration.sql)
         await connection.query(
           `INSERT INTO ${MIGRATIONS_TABLE}(version) VALUES ($1)`,
@@ -77,6 +90,6 @@ export const handler: Handler<unknown, MigrationResult> = async () => {
     }
     return { status: 'migrated', version: latestApplied }
   } finally {
-    connection.release()
+    await connection.end()
   }
 }
