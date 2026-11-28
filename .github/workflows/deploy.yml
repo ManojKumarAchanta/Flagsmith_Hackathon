@@ -37,6 +37,26 @@ jobs:
       TF_VAR_monthly_budget_usd: ${{ vars.MONTHLY_BUDGET_USD || '25' }}
     steps:
       - uses: actions/checkout@v4
+      - name: Validate required repository variables
+        env:
+          AWS_ROLE_ARN: ${{ vars.AWS_ROLE_ARN }}
+          TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+          BILLING_EMAIL: ${{ vars.BILLING_EMAIL }}
+        run: |
+          missing=0
+          if [ -z "$AWS_ROLE_ARN" ]; then
+            echo "::error::Repository variable AWS_ROLE_ARN is missing."
+            missing=1
+          fi
+          if [ -z "$TF_STATE_BUCKET" ]; then
+            echo "::error::Repository variable TF_STATE_BUCKET is missing."
+            missing=1
+          fi
+          if [ -z "$BILLING_EMAIL" ]; then
+            echo "::error::Repository variable BILLING_EMAIL is missing."
+            missing=1
+          fi
+          exit "$missing"
       - uses: actions/setup-node@v4
         with:
           node-version: 22
