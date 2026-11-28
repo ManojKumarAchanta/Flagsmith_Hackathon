@@ -9,7 +9,7 @@ secret = next(
     line.split('=', 1)[1]
     for line in open('.env', encoding='utf-8')
     if line.startswith('ORIGIN_VERIFY_SECRET=')
-)
+).rstrip('\r\n')
 if not re.fullmatch(r'[A-Za-z0-9_-]{32,}', secret):
     raise SystemExit('ORIGIN_VERIFY_SECRET must be at least 32 URL-safe characters')
 

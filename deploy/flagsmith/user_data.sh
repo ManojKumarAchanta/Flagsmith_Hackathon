@@ -7,7 +7,7 @@ curl --fail --silent --show-error --location \
   https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip \
   --output /tmp/awscliv2.zip
 unzip -q /tmp/awscliv2.zip -d /tmp
-/tmp/aws/install --bin-dir /usr/local/bin --install-dir /usr/local/aws-cli
+/tmp/aws/install --update --bin-dir /usr/local/bin --install-dir /usr/local/aws-cli
 rm -rf /tmp/aws /tmp/awscliv2.zip
 aws --version
 systemctl enable --now docker

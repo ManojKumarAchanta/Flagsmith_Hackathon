@@ -66,7 +66,10 @@ resource "aws_instance" "flagsmith" {
   }
   depends_on = [
     aws_iam_role_policy_attachment.ssm,
-    aws_iam_role_policy.flagsmith_bootstrap
+    aws_iam_role_policy.flagsmith_bootstrap,
+    aws_s3_object.flagsmith_compose,
+    aws_s3_object.flagsmith_nginx,
+    aws_s3_object.flagsmith_refresh
   ]
 }
 
