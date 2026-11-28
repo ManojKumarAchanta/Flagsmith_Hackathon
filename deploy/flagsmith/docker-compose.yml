@@ -1,0 +1,56 @@
+services:
+  flagsmith:
+    image: docker.flagsmith.com/flagsmith/flagsmith:${FLAGSMITH_IMAGE_TAG:?Set a pinned Flagsmith image tag}
+    restart: unless-stopped
+    command: [serve]
+    env_file: .env
+    environment: &flagsmith-env
+      DATABASE_URL: ${DATABASE_URL:?Set the private RDS Flagsmith database URL}
+      USE_POSTGRES_FOR_ANALYTICS: 'true'
+      ENVIRONMENT: production
+      DJANGO_ALLOWED_HOSTS: ${FLAGSMITH_ALLOWED_HOSTS:?Set allowed host names and the EC2 private IP}
+      FLAGSMITH_DOMAIN: ${FLAGSMITH_DOMAIN:?Set the public Flagsmith domain}
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY}
+      WAREHOUSE_CREDENTIALS_SECRET: ${WAREHOUSE_CREDENTIALS_SECRET:?Set WAREHOUSE_CREDENTIALS_SECRET}
+      TASK_RUN_METHOD: TASK_PROCESSOR
+      GUNICORN_WORKERS: '2'
+      GUNICORN_THREADS: '2'
+      DJANGO_DB_CONN_MAX_AGE: '30'
+      PREVENT_SIGNUP: ${PREVENT_SIGNUP:-false}
+      ALLOW_REGISTRATION_WITHOUT_INVITE: ${ALLOW_REGISTRATION_WITHOUT_INVITE:-true}
+      ACCESS_LOG_LOCATION: '-'
+    ports:
+      - '127.0.0.1:8001:8000'
+    mem_limit: 1152m
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/liveness', timeout=2)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+    depends_on:
+      migrate-db:
+        condition: service_completed_successfully
+
+  migrate-db:
+    image: docker.flagsmith.com/flagsmith/flagsmith:${FLAGSMITH_IMAGE_TAG:?Set a pinned Flagsmith image tag}
+    command: [migrate]
+    env_file: .env
+    environment: *flagsmith-env
+    healthcheck:
+      disable: true
+
+  flagsmith-task-processor:
+    image: docker.flagsmith.com/flagsmith/flagsmith:${FLAGSMITH_IMAGE_TAG:?Set a pinned Flagsmith image tag}
+    restart: unless-stopped
+    command: [run-task-processor]
+    env_file: .env
+    environment: *flagsmith-env
+    mem_limit: 512m
+    depends_on:
+      migrate-db:
+        condition: service_completed_successfully

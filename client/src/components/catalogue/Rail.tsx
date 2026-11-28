@@ -4,11 +4,13 @@ import { useAppDispatch, useAppSelector } from '@/app/hooks'
 import { selectRailItems } from '@/features/catalogue/selectors'
 import { Tile } from './Tile'
 import { trackEvent } from '@/services/metricsService'
+import type { CatalogueItem } from '@/types/catalogue'
 
-export function Rail({ rail, position }: { rail: RailDefinition; position: number }) {
+export function Rail({ rail, position, items: serverItems }: { rail: RailDefinition; position: number; items?: CatalogueItem[] }) {
   const dispatch = useAppDispatch()
   const genreIds = useAppSelector((state) => state.preferences.genreIds)
-  const items = useAppSelector(selectRailItems(rail, genreIds))
+  const localItems = useAppSelector(selectRailItems(rail, genreIds))
+  const items = serverItems ?? localItems
   const scroller = useRef<HTMLDivElement>(null)
   if (!items.length) return null
 

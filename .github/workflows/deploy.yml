@@ -1,0 +1,172 @@
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      bootstrap_demo_data:
+        description: Seed the catalogue and 6,000 demo users, and allocate the experiment
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: stage-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      TF_VAR_app_origin_domain: ${{ vars.APP_ORIGIN_DOMAIN }}
+      TF_VAR_aws_region: ${{ vars.AWS_REGION || 'us-east-1' }}
+      TF_VAR_flagsmith_domain: ${{ vars.FLAGSMITH_DOMAIN }}
+      TF_VAR_cloudfront_certificate_arn: ${{ vars.CLOUDFRONT_CERTIFICATE_ARN }}
+      TF_VAR_github_repository: ${{ github.repository }}
+      TF_VAR_terraform_state_bucket: ${{ vars.TF_STATE_BUCKET }}
+      TF_VAR_github_branch: main
+      TF_VAR_db_password: ${{ secrets.DB_PASSWORD }}
+      TF_VAR_jwt_secret: ${{ secrets.JWT_SECRET }}
+      TF_VAR_admin_key: ${{ secrets.ADMIN_KEY }}
+      TF_VAR_origin_verify_secret: ${{ secrets.ORIGIN_VERIFY_SECRET }}
+      TF_VAR_flagsmith_environment_key: ${{ secrets.FLAGSMITH_ENVIRONMENT_KEY }}
+      TF_VAR_flagsmith_django_secret: ${{ secrets.FLAGSMITH_DJANGO_SECRET }}
+      TF_VAR_flagsmith_warehouse_secret: ${{ secrets.FLAGSMITH_WAREHOUSE_SECRET }}
+      TF_VAR_flagsmith_prevent_signup: ${{ vars.FLAGSMITH_PREVENT_SIGNUP || 'false' }}
+      TF_VAR_flagsmith_allow_registration_without_invite: ${{ vars.FLAGSMITH_ALLOW_REGISTRATION_WITHOUT_INVITE || 'true' }}
+      TF_VAR_billing_email: ${{ vars.BILLING_EMAIL }}
+      TF_VAR_monthly_budget_usd: ${{ vars.MONTHLY_BUDGET_USD || '25' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            server/package-lock.json
+            client/package-lock.json
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.8.5
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+      - run: npm ci
+        working-directory: server
+      - run: npm run build
+        working-directory: server
+      - run: npm ci
+        working-directory: client
+      - run: npm run build
+        working-directory: client
+        env:
+          VITE_API_BASE_URL: /svc/v1
+          VITE_FLAGSMITH_API_URL: https://${{ vars.FLAGSMITH_DOMAIN }}/api/v1/
+          VITE_FLAGSMITH_ENVIRONMENT_ID: ${{ vars.FLAGSMITH_ENVIRONMENT_ID }}
+      - name: Initialize Terraform
+        working-directory: infra/terraform
+        run: >-
+          terraform init
+          -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+          -backend-config="key=stage/${{ github.repository }}/terraform.tfstate"
+          -backend-config="region=${{ vars.AWS_REGION || 'us-east-1' }}"
+          -backend-config="encrypt=true"
+          -backend-config="use_lockfile=true"
+      - name: Apply infrastructure
+        working-directory: infra/terraform
+        run: terraform apply -auto-approve
+      - name: Initialize databases
+        working-directory: infra/terraform
+        run: |
+          FUNCTION_NAME="$(terraform output -raw migration_function_name)"
+          aws lambda invoke \
+            --function-name "$FUNCTION_NAME" \
+            --cli-binary-format raw-in-base64-out \
+            --payload '{}' \
+            --query FunctionError \
+            --output text \
+            /tmp/migration-result.json > /tmp/migration-error.txt
+          if [ "$(cat /tmp/migration-error.txt)" != "None" ]; then
+            cat /tmp/migration-result.json
+            exit 1
+          fi
+      - name: Bootstrap demo catalogue and users
+        if: ${{ inputs.bootstrap_demo_data }}
+        working-directory: infra/terraform
+        run: |
+          FUNCTION_NAME="$(terraform output -raw ops_function_name)"
+          invoke_ops() {
+            TASK="$1"
+            JOB_ID="$2"
+            PAYLOAD="$3"
+            REQUEST="{\"jobId\":\"${JOB_ID}\",\"task\":\"${TASK}\",\"payload\":${PAYLOAD}}"
+            ERROR="$(aws lambda invoke \
+              --function-name "$FUNCTION_NAME" \
+              --cli-binary-format raw-in-base64-out \
+              --invocation-type RequestResponse \
+              --payload "$REQUEST" \
+              --cli-read-timeout 900 \
+              --query FunctionError \
+              --output text \
+              "/tmp/${TASK}.json")"
+            if [ "$ERROR" != "None" ]; then
+              cat "/tmp/${TASK}.json"
+              return 1
+            fi
+            cat "/tmp/${TASK}.json"
+          }
+          invoke_ops seed_catalogue 00000000-0000-4000-8000-000000000101 '{}'
+          invoke_ops onboard_users 00000000-0000-4000-8000-000000000102 '{"total":6000,"active":4000,"seed":2026}'
+          invoke_ops rollout 00000000-0000-4000-8000-000000000103 '{"base":"total","treatmentPct":10,"controlPct":10}'
+          invoke_ops recompute_scores 00000000-0000-4000-8000-000000000104 '{}'
+          invoke_ops refresh_analytics 00000000-0000-4000-8000-000000000105 '{}'
+      - name: Refresh Flagsmith containers
+        working-directory: infra/terraform
+        run: |
+          INSTANCE_ID="$(terraform output -raw flagsmith_instance_id)"
+          BUCKET="$(terraform output -raw frontend_bucket)"
+          PARAMETER="$(terraform output -raw flagsmith_env_parameter)"
+          for attempt in $(seq 1 60); do
+            PING_STATUS="$(aws ssm describe-instance-information \
+              --filters "Key=InstanceIds,Values=${INSTANCE_ID}" \
+              --query 'InstanceInformationList[0].PingStatus' \
+              --output text)"
+            if [ "$PING_STATUS" = "Online" ]; then break; fi
+            sleep 10
+          done
+          if [ "$PING_STATUS" != "Online" ]; then
+            echo "Flagsmith instance did not become available in Systems Manager"
+            exit 1
+          fi
+          COMMAND_ID="$(aws ssm send-command \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name AWS-RunShellScript \
+            --parameters "commands=for i in \$(seq 1 60); do test -f /opt/flagsmith/bootstrap-complete && break; sleep 10; done; test -f /opt/flagsmith/bootstrap-complete && aws s3 cp s3://${BUCKET}/deploy/flagsmith/refresh.sh /opt/flagsmith/refresh.sh --region ${{ vars.AWS_REGION || 'us-east-1' }} && chmod 0750 /opt/flagsmith/refresh.sh && /opt/flagsmith/refresh.sh ${PARAMETER} ${BUCKET} ${{ vars.AWS_REGION || 'us-east-1' }}" \
+            --query Command.CommandId \
+            --output text)"
+          STATUS="Pending"
+          for attempt in $(seq 1 120); do
+            if STATUS="$(aws ssm get-command-invocation \
+              --command-id "$COMMAND_ID" \
+              --instance-id "$INSTANCE_ID" \
+              --query Status \
+              --output text 2>/dev/null)"; then
+              if [ "$STATUS" = "Success" ]; then break; fi
+              if [ "$STATUS" = "Failed" ] || [ "$STATUS" = "TimedOut" ] || [ "$STATUS" = "Cancelled" ]; then break; fi
+            fi
+            sleep 10
+          done
+          if [ "$STATUS" != "Success" ]; then
+            aws ssm get-command-invocation --command-id "$COMMAND_ID" --instance-id "$INSTANCE_ID"
+            exit 1
+          fi
+      - name: Publish frontend
+        working-directory: infra/terraform
+        run: |
+          BUCKET="$(terraform output -raw frontend_bucket)"
+          DISTRIBUTION_ID="$(terraform output -raw app_cloudfront_distribution_id)"
+          aws s3 sync ../../client/dist "s3://${BUCKET}" --delete
+          aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION_ID" --paths '/*'

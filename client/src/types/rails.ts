@@ -24,5 +24,5 @@ export interface RailDefinition {
   dynamic?: boolean
   country?: string
   region?: string
-  kind?: 'country' | 'genre' | 'upcoming' | 'hidden'
+  kind?: 'country' | 'genre' | 'upcoming' | 'hidden' | 'personalized'
 }

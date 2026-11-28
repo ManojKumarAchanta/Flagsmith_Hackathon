@@ -16,7 +16,7 @@ interface ExperimentState {
 }
 
 const initialState: ExperimentState = {
-  segment: 'outside',
+  segment: (localStorage.getItem('stage-segment') as Segment | null) ?? 'outside',
   config: defaultExperimentConfig,
   status: 'idle',
 }
@@ -24,7 +24,13 @@ const initialState: ExperimentState = {
 const experimentSlice = createSlice({
   name: 'experiment',
   initialState,
-  reducers: {},
+  reducers: {
+    setSegment: (state, action: { payload: Segment }) => {
+      state.segment = action.payload
+      state.status = 'succeeded'
+      localStorage.setItem('stage-segment', action.payload)
+    },
+  },
   extraReducers: (builder) => {
     builder.addCase(resolveExperiment.pending, (state) => { state.status = 'loading' })
       .addCase(resolveExperiment.fulfilled, (state, action) => {
@@ -37,3 +43,4 @@ const experimentSlice = createSlice({
 })
 
 export default experimentSlice.reducer
+export const { setSegment } = experimentSlice.actions

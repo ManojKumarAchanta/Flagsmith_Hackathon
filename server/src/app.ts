@@ -1,0 +1,561 @@
+import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify'
+import cors from '@fastify/cors'
+import helmet from '@fastify/helmet'
+import jwt from '@fastify/jwt'
+import rateLimit from '@fastify/rate-limit'
+import swagger from '@fastify/swagger'
+import swaggerUi from '@fastify/swagger-ui'
+import { timingSafeEqual, randomUUID } from 'node:crypto'
+import { z } from 'zod'
+import { sql } from 'kysely'
+import { config } from './config.js'
+import { db } from './db.js'
+import type { Segment } from './schema.js'
+import { checkFlagsmith, syncFlagsmithIdentity } from './flagsmith.js'
+import { saveEvent, engagementSummary, type MetricEventInput } from './metrics.js'
+import { twoProportionTest, welchTest } from './analytics-math.js'
+import { runOpsJob } from './ops.js'
+
+declare module 'fastify' {
+  interface FastifyInstance {
+    authenticate: (request: FastifyRequest) => Promise<void>
+  }
+}
+
+const eventSchema = z.object({
+  eventId: z.string().uuid(),
+  timestamp: z.string().datetime(),
+  userId: z.string().min(1),
+  sessionId: z.string().uuid(),
+  segment: z.enum(['treatment', 'control', 'outside']).optional(),
+  country: z.string().optional(),
+  region: z.string().optional(),
+  deviceType: z.enum(['mobile', 'tablet', 'desktop']),
+  eventType: z.enum([
+    'session_start', 'session_end', 'page_view', 'rail_impression', 'tile_impression',
+    'tile_click', 'tile_hover', 'rail_scroll', 'rail_arrow_click', 'detail_open',
+    'detail_close', 'search', 'genre_selected', 'genre_popup_dismissed', 'login',
+  ]),
+  railId: z.string().optional(),
+  railTitle: z.string().optional(),
+  railPosition: z.number().int().nonnegative().optional(),
+  tilePosition: z.number().int().nonnegative().optional(),
+  itemKey: z.string().optional(),
+  mediaType: z.enum(['movie', 'tv']).optional(),
+  genreIds: z.array(z.number().int()).default([]),
+  metadata: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+})
+const eventBatchSchema = z.object({ events: z.array(eventSchema).min(1).max(500) })
+const loginSchema = z.object({ externalId: z.string().min(1).max(128) })
+const preferencesSchema = z.object({ genrePreference: z.array(z.string().max(64)).max(20) })
+const rolloutSchema = z.object({
+  base: z.enum(['total', 'active']).default('total'),
+  treatmentPct: z.number().min(0).max(100),
+  controlPct: z.number().min(0).max(100),
+  dryRun: z.boolean().default(false),
+}).refine((value) => value.treatmentPct + value.controlPct <= 100, 'Combined allocation cannot exceed 100%')
+
+const constantTimeEqual = (expected: string, header: string | string[] | undefined): boolean => {
+  if (!header || Array.isArray(header)) return false
+  const provided = header
+  const expectedBuffer = Buffer.from(expected)
+  const providedBuffer = Buffer.from(provided)
+  return expectedBuffer.length === providedBuffer.length && timingSafeEqual(expectedBuffer, providedBuffer)
+}
+
+const integerArray = (values: number[]) => sql<number[]>`ARRAY[${sql.join(values)}]::integer[]`
+
+export async function buildApp(): Promise<FastifyInstance> {
+  const app = Fastify({
+    logger: {
+      level: config.NODE_ENV === 'production' ? 'info' : 'warn',
+      redact: ['req.headers.authorization', 'req.headers.x-admin-key', 'req.headers.x-origin-verify'],
+    },
+    disableRequestLogging: true,
+    genReqId: () => randomUUID(),
+  })
+  await app.register(helmet)
+  await app.register(cors, {
+    origin: config.APP_ORIGIN,
+    methods: ['GET', 'POST', 'PATCH', 'OPTIONS'],
+    allowedHeaders: ['Authorization', 'Content-Type', 'X-Admin-Key', 'X-Origin-Verify'],
+  })
+  await app.register(rateLimit, { global: false })
+  await app.register(jwt, { secret: config.JWT_SECRET })
+  await app.register(swagger, {
+    openapi: { info: { title: 'Stage API', version: '1.0.0' } },
+  })
+  await app.register(swaggerUi, { routePrefix: '/svc/docs' })
+
+  app.addHook('onRequest', async (request, reply) => {
+    if (config.ORIGIN_VERIFY_REQUIRED === 'true'
+      && !constantTimeEqual(config.ORIGIN_VERIFY_SECRET, request.headers['x-origin-verify'])) {
+      return reply.code(403).send({ error: 'Forbidden' })
+    }
+  })
+  app.decorate('authenticate', async (request: FastifyRequest) => {
+    await request.jwtVerify()
+  })
+  const authenticated = { preHandler: [app.authenticate] }
+  const requireAdmin = async (request: FastifyRequest, reply: { code: (status: number) => { send: (body: unknown) => unknown } }) => {
+    if (!constantTimeEqual(config.ADMIN_KEY, request.headers['x-admin-key'])) {
+      return reply.code(403).send({ error: 'Forbidden' })
+    }
+  }
+  const analyticsGuard = async (request: FastifyRequest, reply: { code: (status: number) => { send: (body: unknown) => unknown } }) => {
+    if (constantTimeEqual(config.ADMIN_KEY, request.headers['x-admin-key'])) return
+    try {
+      await request.jwtVerify()
+      const user = await db.selectFrom('users').select('is_admin')
+        .where('id', '=', (request.user as { sub: string }).sub).executeTakeFirst()
+      if (user?.is_admin) return
+    } catch {
+      return reply.code(401).send({ error: 'Unauthorized' })
+    }
+    return reply.code(403).send({ error: 'Forbidden' })
+  }
+
+  app.get('/svc/v1/health', async () => {
+    await db.selectNoFrom((eb) => eb.val(1).as('ok')).executeTakeFirst()
+    let flagsmith: 'ok' | 'not_configured' | 'unavailable' = 'not_configured'
+    try {
+      flagsmith = await checkFlagsmith()
+    } catch {
+      flagsmith = 'unavailable'
+    }
+    return { status: flagsmith === 'unavailable' ? 'degraded' : 'ok', database: 'ok', flagsmith, version: process.env.GIT_SHA ?? 'dev' }
+  })
+  app.get('/svc/v1/ready', async (_request, reply) => {
+    try {
+      await db.selectNoFrom((eb) => eb.val(1).as('ok')).executeTakeFirst()
+      return { status: 'ready' }
+    } catch {
+      return reply.code(503).send({ status: 'not_ready' })
+    }
+  })
+  app.get('/svc/v1/version', async () => ({ version: process.env.GIT_SHA ?? 'dev' }))
+
+  app.post('/svc/v1/auth/login', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (request, reply) => {
+    const parsed = loginSchema.safeParse(request.body)
+    if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() })
+    const user = await db.selectFrom('users').selectAll().where('external_id', '=', parsed.data.externalId).executeTakeFirst()
+    if (!user) return reply.code(401).send({ error: 'Invalid externalId' })
+
+    const now = new Date()
+    const isActive = true
+    const lastLogin = now.toISOString()
+    const updatedUser = await db.updateTable('users').set({
+      last_login_at: now,
+      is_active: isActive,
+    }).where('id', '=', user.id).returningAll().executeTakeFirstOrThrow()
+    const sessionId = randomUUID()
+    await db.insertInto('sessions').values({
+      session_id: sessionId, user_id: user.id, segment: user.segment,
+      started_at: now, ended_at: null, active_seconds: 0, device_type: user.device_type,
+    }).execute()
+    await syncFlagsmithIdentity({
+      userId: updatedUser.external_id, segment: updatedUser.segment,
+      country: updatedUser.country, region: updatedUser.region,
+      lastLogin, isActive, genrePreference: updatedUser.genre_preference,
+    }).catch((error: unknown) => request.log.warn({ err: error }, 'Flagsmith identity sync failed'))
+    const token = await reply.jwtSign({ sub: updatedUser.id, sessionId }, { expiresIn: '12h' })
+    if (updatedUser.segment !== 'outside') {
+      await saveEvent({
+        eventId: randomUUID(), timestamp: now.toISOString(), userId: updatedUser.external_id,
+        sessionId, deviceType: updatedUser.device_type, eventType: 'login', genreIds: [],
+      }, { id: updatedUser.id, segment: updatedUser.segment, country: updatedUser.country, region: updatedUser.region })
+    }
+    return {
+      token,
+      user: {
+        userId: updatedUser.external_id, name: updatedUser.name, country: updatedUser.country,
+        region: updatedUser.region, language: updatedUser.language, segment: updatedUser.segment,
+        lastLogin, isActive, genrePreference: updatedUser.genre_preference,
+      },
+      sessionId,
+    }
+  })
+
+  app.get('/svc/v1/users/me', authenticated, async (request, reply) => {
+    const userId = (request.user as { sub: string }).sub
+    const user = await db.selectFrom('users').selectAll().where('id', '=', userId).executeTakeFirst()
+    if (!user) return reply.code(404).send({ error: 'User not found' })
+    return {
+      userId: user.external_id, name: user.name, country: user.country, region: user.region,
+      language: user.language, segment: user.segment, lastLogin: user.last_login_at,
+      isActive: user.is_active, genrePreference: user.genre_preference,
+    }
+  })
+
+  app.patch('/svc/v1/users/me/preferences', authenticated, async (request, reply) => {
+    const parsed = preferencesSchema.safeParse(request.body)
+    if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() })
+    const userId = (request.user as { sub: string }).sub
+    const user = await db.updateTable('users').set({ genre_preference: parsed.data.genrePreference })
+      .where('id', '=', userId).returningAll().executeTakeFirst()
+    if (!user) return reply.code(404).send({ error: 'User not found' })
+    await syncFlagsmithIdentity({
+      userId: user.external_id, segment: user.segment, country: user.country, region: user.region,
+      lastLogin: user.last_login_at?.toISOString() ?? null, isActive: user.is_active,
+      genrePreference: user.genre_preference,
+    }).catch((error: unknown) => request.log.warn({ err: error }, 'Flagsmith preference sync failed'))
+    return { genrePreference: user.genre_preference }
+  })
+
+  app.get('/svc/v1/catalogue/items', async (request) => {
+    const query = z.object({
+      region: z.string().length(2).optional(),
+      mediaType: z.enum(['movie', 'tv']).optional(),
+      limit: z.coerce.number().int().min(1).max(100).default(50),
+    }).parse(request.query)
+    let items = db.selectFrom('catalogue_items').selectAll().orderBy('popularity', 'desc').limit(query.limit)
+    if (query.region) items = items.where('region', '=', query.region)
+    if (query.mediaType) items = items.where('media_type', '=', query.mediaType)
+    return { items: await items.execute() }
+  })
+  app.get<{ Params: { itemKey: string } }>('/svc/v1/catalogue/items/:itemKey', async (request, reply) => {
+    const item = await db.selectFrom('catalogue_items').selectAll().where('item_key', '=', request.params.itemKey).executeTakeFirst()
+    return item ? item : reply.code(404).send({ error: 'Catalogue item not found' })
+  })
+
+  app.get('/svc/v1/home', authenticated, async (request, reply) => {
+    const userId = (request.user as { sub: string }).sub
+    const user = await db.selectFrom('users').selectAll().where('id', '=', userId).executeTakeFirst()
+    if (!user) return reply.code(404).send({ error: 'User not found' })
+    const visibleSegments = sql<Segment[]>`ARRAY[${user.segment}]::segment[]`
+    const railRows = await db.selectFrom('rails_config').selectAll().where('enabled', '=', true)
+      .where((eb) => eb('visible_segments', '@>', visibleSegments)).orderBy('order').execute()
+    if (user.segment === 'treatment') {
+      const rankings = await db.selectFrom('user_rail_ranking').select(['rail_id', 'score'])
+        .where('user_id', '=', user.id).execute()
+      const scoreByRail = new Map(rankings.map((row) => [row.rail_id, row.score]))
+      const dynamicRails = railRows.filter((rail) => rail.kind === 'dynamic' && !rail.pinned)
+        .sort((a, b) => (scoreByRail.get(b.rail_id) ?? 0) - (scoreByRail.get(a.rail_id) ?? 0))
+      let nextDynamic = 0
+      railRows.forEach((rail, index) => {
+        if (rail.kind === 'dynamic' && !rail.pinned) {
+          const rankedRail = dynamicRails[nextDynamic]
+          if (rankedRail) railRows[index] = rankedRail
+          nextDynamic += 1
+        }
+      })
+    }
+    const personalizationRow = await db.selectFrom('experiment_config').select('value')
+      .where('key', '=', 'personalization').executeTakeFirst()
+    const personalization = personalizationRow?.value as {
+      minVoteCount?: number
+      minRating?: number
+    } | undefined
+    const output = []
+    for (const [position, rail] of railRows.entries()) {
+      const filter = rail.filter as { region?: string; mediaType?: 'movie' | 'tv'; genreIds?: number[]; orderBy?: 'popularity' | 'vote_average'; minVoteCount?: number }
+      let itemsQuery = db.selectFrom('catalogue_items').selectAll()
+      const isPersonal = rail.rail_id === 'made-for-you'
+      const isExplore = rail.rail_id === 'off-the-radar'
+      if (isPersonal && user.segment === 'treatment') {
+        const scoreRows = await db.selectFrom('user_item_scores').select(['item_key', 'score'])
+          .where('user_id', '=', user.id).orderBy('score', 'desc').limit(rail.limit).execute()
+        if (!scoreRows.length) {
+          const coldStart = await db.selectFrom('catalogue_items').selectAll().where('region', '=', user.region)
+            .orderBy('popularity', 'desc').limit(rail.limit).execute()
+          output.push({ railId: rail.rail_id, title: rail.title, position, items: coldStart.map((item, index) => ({ ...item, itemKey: item.item_key, position: index })) })
+          continue
+        }
+        const scoreById = new Map(scoreRows.map((row) => [row.item_key, row.score]))
+        const scoredItems = await db.selectFrom('catalogue_items').selectAll().where('item_key', 'in', scoreRows.map((row) => row.item_key).length ? scoreRows.map((row) => row.item_key) : [''])
+          .execute()
+        scoredItems.sort((a, b) => (scoreById.get(b.item_key) ?? 0) - (scoreById.get(a.item_key) ?? 0))
+        output.push({ railId: rail.rail_id, title: rail.title, position, items: scoredItems.map((item, index) => ({ ...item, itemKey: item.item_key, position: index })) })
+        continue
+      }
+      if (isExplore && user.segment === 'treatment') {
+        const engagedGenres = await db.selectFrom('user_genre_affinity').select('genre_id').where('user_id', '=', user.id).execute()
+        const genreIds = engagedGenres.map((row) => row.genre_id)
+        itemsQuery = itemsQuery
+          .where('vote_count', '>=', personalization?.minVoteCount ?? 10)
+          .where('vote_average', '>=', personalization?.minRating ?? 7)
+        if (genreIds.length) {
+          const genreArray = integerArray(genreIds)
+          itemsQuery = itemsQuery.where((eb) => eb.not(eb('genre_ids', '&&', genreArray)))
+        }
+        itemsQuery = itemsQuery.orderBy('vote_average', 'desc').orderBy('popularity', 'asc')
+      } else {
+        if (filter.region ?? (rail.rail_id.startsWith('popular-country') ? user.region : undefined)) {
+          itemsQuery = itemsQuery.where('region', '=', filter.region ?? user.region)
+        }
+        if (filter.mediaType) itemsQuery = itemsQuery.where('media_type', '=', filter.mediaType)
+        if (filter.genreIds?.length) {
+          const genreArray = integerArray(filter.genreIds)
+          itemsQuery = itemsQuery.where((eb) => eb('genre_ids', '&&', genreArray))
+        }
+        if (filter.minVoteCount) itemsQuery = itemsQuery.where('vote_count', '>=', filter.minVoteCount)
+        itemsQuery = itemsQuery.orderBy(filter.orderBy ?? 'popularity', filter.orderBy === 'vote_average' ? 'desc' : 'desc')
+      }
+      const items = await itemsQuery.limit(rail.limit).execute()
+      output.push({
+        railId: rail.rail_id,
+        title: rail.title.replace('{country}', user.country),
+        position,
+        items: items.map((item, index) => ({ ...item, itemKey: item.item_key, position: index })),
+      })
+    }
+    return { segment: user.segment, rails: output }
+  })
+
+  app.post('/svc/v1/metrics/events', {
+    preHandler: [app.authenticate],
+    config: { rateLimit: { max: 60, timeWindow: '1 minute' } },
+  }, async (request, reply) => {
+    const parsed = eventBatchSchema.safeParse(request.body)
+    if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() })
+    const userId = (request.user as { sub: string }).sub
+    const tokenSessionId = (request.user as { sessionId: string }).sessionId
+    const user = await db.selectFrom('users').select(['id', 'external_id', 'segment', 'country', 'region']).where('id', '=', userId).executeTakeFirst()
+    if (!user) return reply.code(401).send({ error: 'Unauthorized' })
+    if (user.segment === 'outside') return reply.code(202).send({ accepted: 0, dropped: parsed.data.events.length })
+    let accepted = 0
+    let dropped = 0
+    for (const event of parsed.data.events as MetricEventInput[]) {
+      if (event.userId !== user.external_id || event.sessionId !== tokenSessionId) {
+        dropped += 1
+        continue
+      }
+      if (await saveEvent(event, user)) accepted += 1
+      else dropped += 1
+    }
+    return reply.code(202).send({ accepted, dropped })
+  })
+
+  const loadOverview = async () => {
+    const [treatment, control] = await Promise.all([engagementSummary('treatment'), engagementSummary('control')])
+    const treatmentSecondsPerUser = Number(treatment?.active_seconds ?? 0) / Math.max(Number(treatment?.users ?? 0), 1)
+    const controlSecondsPerUser = Number(control?.active_seconds ?? 0) / Math.max(Number(control?.users ?? 0), 1)
+    const treatmentSecondsPerSession = Number(treatment?.active_seconds ?? 0) / Math.max(Number(treatment?.sessions ?? 0), 1)
+    const controlSecondsPerSession = Number(control?.active_seconds ?? 0) / Math.max(Number(control?.sessions ?? 0), 1)
+    const treatmentCtr = Number(treatment?.impressions ?? 0)
+      ? Number(treatment?.clicks ?? 0) / Number(treatment?.impressions)
+      : null
+    const controlCtr = Number(control?.impressions ?? 0)
+      ? Number(control?.clicks ?? 0) / Number(control?.impressions)
+      : null
+    return {
+      treatment, control, ctr: { treatment: treatmentCtr, control: controlCtr },
+      engagementSecondsPerUser: { treatment: treatmentSecondsPerUser, control: controlSecondsPerUser },
+      engagementSecondsPerSession: { treatment: treatmentSecondsPerSession, control: controlSecondsPerSession },
+      upliftPercent: controlSecondsPerUser > 0
+        ? (treatmentSecondsPerUser - controlSecondsPerUser) / controlSecondsPerUser * 100
+        : null,
+      upliftMultiple: controlSecondsPerUser > 0 ? treatmentSecondsPerUser / controlSecondsPerUser : null,
+      targetMultiple: config.EXPERIMENT_TARGET_MULTIPLE,
+    }
+  }
+  app.get('/svc/v1/analytics/overview', { preHandler: [analyticsGuard] }, loadOverview)
+  app.get('/svc/v1/analytics/hypothesis', { preHandler: [analyticsGuard] }, async () => {
+    const overview = await loadOverview()
+    return {
+      metric: 'engagementSecondsPerUser',
+      targetMultiple: overview.targetMultiple,
+      measuredMultiple: overview.upliftMultiple,
+      passed: overview.upliftMultiple !== null && overview.upliftMultiple >= overview.targetMultiple,
+      reason: overview.upliftMultiple === null ? 'Control engagement is zero or unavailable.' : null,
+    }
+  })
+  app.get('/svc/v1/analytics/comparison', { preHandler: [analyticsGuard] }, async () => {
+    const overview = await loadOverview()
+    const engagement = await sql<{
+      segment: 'treatment' | 'control'
+      average: number | null
+      variance: number | null
+      count: string
+    }>`SELECT segment, avg(active_seconds)::float8 AS average,
+        var_samp(active_seconds)::float8 AS variance, count(*)::text AS count
+      FROM (SELECT user_id,segment,sum(active_seconds)::float8 AS active_seconds
+        FROM sessions WHERE segment IN ('treatment','control') GROUP BY user_id,segment) per_user
+      GROUP BY segment`.execute(db)
+    const bySegment = new Map(engagement.rows.map((row) => [row.segment, row]))
+    return {
+      ctr: twoProportionTest(
+        Number(overview.treatment?.clicks ?? 0), Number(overview.treatment?.impressions ?? 0),
+        Number(overview.control?.clicks ?? 0), Number(overview.control?.impressions ?? 0),
+      ),
+      engagementPerUser: welchTest(
+        bySegment.get('treatment')?.average ?? 0,
+        bySegment.get('treatment')?.variance ?? 0,
+        Number(bySegment.get('treatment')?.count ?? 0),
+        bySegment.get('control')?.average ?? 0,
+        bySegment.get('control')?.variance ?? 0,
+        Number(bySegment.get('control')?.count ?? 0),
+      ),
+    }
+  })
+  app.get('/svc/v1/analytics/by-rail', { preHandler: [analyticsGuard] }, async () => {
+    const result = await sql`
+      SELECT rail_id,segment,country,sum(impressions)::bigint AS impressions,
+        sum(clicks)::bigint AS clicks,
+        CASE WHEN sum(impressions)=0 THEN NULL ELSE sum(clicks)::float8/sum(impressions) END AS ctr,
+        sum(detail_opens)::bigint AS detail_opens
+      FROM analytics_daily_rail GROUP BY rail_id,segment,country ORDER BY rail_id,segment,country
+    `.execute(db)
+    return { rows: result.rows }
+  })
+  app.get('/svc/v1/analytics/by-country', { preHandler: [analyticsGuard] }, async () => {
+    const result = await sql`
+      SELECT country,segment,count(*)::bigint AS events,
+        count(*) FILTER (WHERE event_type='tile_impression')::bigint AS impressions,
+        count(*) FILTER (WHERE event_type='tile_click')::bigint AS clicks
+      FROM events GROUP BY country,segment ORDER BY country,segment
+    `.execute(db)
+    return { rows: result.rows }
+  })
+  app.get('/svc/v1/analytics/by-content', { preHandler: [analyticsGuard] }, async () => {
+    const result = await sql`
+      SELECT genre_id,media_type,segment,count(*)::bigint AS events,
+        count(*) FILTER (WHERE event_type='tile_click')::bigint AS clicks
+      FROM events CROSS JOIN LATERAL unnest(genre_ids) AS genre_id
+      GROUP BY genre_id,media_type,segment ORDER BY genre_id,media_type,segment
+    `.execute(db)
+    return { rows: result.rows }
+  })
+  app.get('/svc/v1/analytics/timeseries', { preHandler: [analyticsGuard] }, async (request, reply) => {
+    const parsed = z.object({
+      granularity: z.enum(['hour', 'day']).default('day'),
+      from: z.string().datetime().optional(),
+      to: z.string().datetime().optional(),
+    }).safeParse(request.query)
+    if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() })
+    const result = await sql`
+      SELECT date_trunc(${parsed.data.granularity},occurred_at) AS bucket,segment,count(*)::bigint AS events,
+        count(*) FILTER (WHERE event_type='tile_click')::bigint AS clicks,
+        count(*) FILTER (WHERE event_type='tile_impression')::bigint AS impressions
+      FROM events
+      WHERE (${parsed.data.from ?? null}::timestamptz IS NULL OR occurred_at >= ${parsed.data.from ?? null})
+        AND (${parsed.data.to ?? null}::timestamptz IS NULL OR occurred_at < ${parsed.data.to ?? null})
+      GROUP BY bucket,segment ORDER BY bucket,segment
+    `.execute(db)
+    return { rows: result.rows }
+  })
+  app.get('/svc/v1/analytics/funnel', { preHandler: [analyticsGuard] }, async () => {
+    const result = await sql`
+      SELECT segment,event_type,count(*)::bigint AS count FROM events
+      WHERE event_type IN ('tile_impression','tile_hover','tile_click','detail_open')
+      GROUP BY segment,event_type ORDER BY segment,event_type
+    `.execute(db)
+    return { rows: result.rows }
+  })
+  app.get('/svc/v1/analytics/rollout-status', { preHandler: [analyticsGuard] }, async () => {
+    const [segments, sync] = await Promise.all([
+      sql`SELECT segment,count(*)::bigint AS users,
+        count(*) FILTER (WHERE is_active)::bigint AS active_users,
+        count(*) FILTER (WHERE NOT is_active)::bigint AS inactive_users
+        FROM users GROUP BY segment ORDER BY segment`.execute(db),
+      db.selectFrom('jobs').select(['status', 'result', 'error', 'updated_at'])
+        .where('task', '=', 'flagsmith_sync').orderBy('updated_at', 'desc').limit(1).executeTakeFirst(),
+    ])
+    return { segments: segments.rows, lastFlagsmithSync: sync ?? null }
+  })
+  app.get('/svc/v1/analytics/export.csv', { preHandler: [analyticsGuard] }, async (_request, reply) => {
+    const rows = await db.selectFrom('events').select([
+      'event_id', 'user_id', 'session_id', 'segment', 'event_type', 'rail_id',
+      'rail_position', 'tile_position', 'item_key', 'country', 'region', 'occurred_at',
+    ]).orderBy('occurred_at', 'desc').limit(100000).execute()
+    const fields = ['event_id', 'user_id', 'session_id', 'segment', 'event_type', 'rail_id', 'rail_position', 'tile_position', 'item_key', 'country', 'region', 'occurred_at'] as const
+    const escapeCsv = (value: unknown) => `"${String(value ?? '').replaceAll('"', '""')}"`
+    const csv = [fields.join(','), ...rows.map((row) => fields.map((field) => escapeCsv(row[field])).join(','))].join('\n')
+    return reply.type('text/csv; charset=utf-8').header('content-disposition', 'attachment; filename="stage-events.csv"').send(csv)
+  })
+
+  app.post('/svc/v1/admin/jobs', { preHandler: [requireAdmin] }, async (request, reply) => {
+    const body = z.object({ task: z.enum(['seed_catalogue', 'onboard_users', 'rollout', 'flagsmith_sync', 'recompute_scores', 'refresh_active', 'refresh_analytics']), payload: z.record(z.string(), z.unknown()).default({}) }).safeParse(request.body)
+    if (!body.success) return reply.code(400).send({ error: body.error.flatten() })
+    return reply.code(202).send({ jobId: await enqueueOpsJob(body.data.task, body.data.payload, request) })
+  })
+  app.get<{ Params: { jobId: string } }>('/svc/v1/admin/jobs/:jobId', { preHandler: [requireAdmin] }, async (request, reply) => {
+    const job = await db.selectFrom('jobs').selectAll().where('id', '=', request.params.jobId).executeTakeFirst()
+    return job ? job : reply.code(404).send({ error: 'Job not found' })
+  })
+  app.post('/svc/v1/admin/rollout', { preHandler: [requireAdmin] }, async (request, reply) => {
+    const parsed = rolloutSchema.safeParse(request.body)
+    if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() })
+    if (parsed.data.dryRun) return { dryRun: true, ...(await previewRollout(parsed.data)) }
+    return reply.code(202).send({
+      jobId: await enqueueOpsJob('rollout', parsed.data, request),
+    })
+  })
+  app.post('/svc/v1/admin/seed/catalogue', { preHandler: [requireAdmin] }, async (request, reply) => {
+    return reply.code(202).send({ jobId: await enqueueOpsJob('seed_catalogue', {}, request) })
+  })
+  app.post('/svc/v1/admin/onboard/users', { preHandler: [requireAdmin] }, async (request, reply) => {
+    const body = z.object({
+      total: z.number().int().positive().default(6000),
+      active: z.number().int().nonnegative().default(4000),
+      seed: z.number().int().default(2026),
+      activeWindowDays: z.number().positive().default(config.ACTIVE_WINDOW_DAYS),
+    }).refine((value) => value.active <= value.total, 'active cannot exceed total').safeParse(request.body ?? {})
+    if (!body.success) return reply.code(400).send({ error: body.error.flatten() })
+    return reply.code(202).send({ jobId: await enqueueOpsJob('onboard_users', body.data, request) })
+  })
+  app.post('/svc/v1/admin/recompute-scores', { preHandler: [requireAdmin] }, async (request, reply) => {
+    return reply.code(202).send({ jobId: await enqueueOpsJob('recompute_scores', {}, request) })
+  })
+  app.post('/svc/v1/admin/flagsmith/sync', { preHandler: [requireAdmin] }, async (request, reply) => {
+    return reply.code(202).send({ jobId: await enqueueOpsJob('flagsmith_sync', {}, request) })
+  })
+  app.get<{ Params: { userId: string } }>('/svc/v1/admin/personalization/:userId/explain', { preHandler: [requireAdmin] }, async (request, reply) => {
+    const user = await db.selectFrom('users').select(['id', 'external_id', 'segment']).where('external_id', '=', request.params.userId).executeTakeFirst()
+    if (!user) return reply.code(404).send({ error: 'User not found' })
+    const scores = await db.selectFrom('user_item_scores').innerJoin('catalogue_items', 'catalogue_items.item_key', 'user_item_scores.item_key')
+      .select(['catalogue_items.item_key', 'catalogue_items.title', 'user_item_scores.score'])
+      .where('user_item_scores.user_id', '=', user.id).orderBy('score', 'desc').limit(20).execute()
+    return { userId: user.external_id, segment: user.segment, scores }
+  })
+
+  app.setErrorHandler((error, request, reply) => {
+    request.log.error({ err: error, requestId: request.id }, 'Request failed')
+    return reply.code(500).send({ error: 'Internal server error', requestId: request.id })
+  })
+  return app
+}
+
+async function previewRollout(input: z.infer<typeof rolloutSchema>) {
+  const users = await db.selectFrom('users').select(['id', 'segment', 'bucket']).where('is_active', '=', true)
+    .orderBy('bucket').orderBy('id').execute()
+  const total = await db.selectFrom('users').select(({ fn }) => fn.countAll<number>().as('count')).executeTakeFirstOrThrow()
+  const basis = input.base === 'total' ? Number(total.count) : users.length
+  const treatmentCount = Math.floor(basis * input.treatmentPct / 100)
+  const controlCount = Math.floor(basis * input.controlPct / 100)
+  return {
+    treatment: Math.min(treatmentCount, users.length),
+    control: Math.min(controlCount, Math.max(0, users.length - treatmentCount)),
+    outside: Math.max(0, Number(total.count) - Math.min(users.length, treatmentCount + controlCount)),
+  }
+}
+
+type OpsTask = 'seed_catalogue' | 'onboard_users' | 'rollout' | 'flagsmith_sync' | 'recompute_scores' | 'refresh_active' | 'refresh_analytics'
+
+async function enqueueOpsJob(task: OpsTask, payload: Record<string, unknown>, request: FastifyRequest): Promise<string> {
+  const job = await db.insertInto('jobs').values({
+    id: randomUUID(), task, status: 'queued', result: payload, error: null,
+  }).returning('id').executeTakeFirstOrThrow()
+  if (config.LAMBDA_OPS_FUNCTION) {
+    const { LambdaClient, InvokeCommand } = await import('@aws-sdk/client-lambda')
+    try {
+      await new LambdaClient({}).send(new InvokeCommand({
+        FunctionName: config.LAMBDA_OPS_FUNCTION,
+        InvocationType: 'Event',
+        Payload: Buffer.from(JSON.stringify({ jobId: job.id, task, payload })),
+      }))
+    } catch (error) {
+      await db.updateTable('jobs').set({
+        status: 'failed',
+        error: error instanceof Error ? error.message : 'Failed to invoke ops Lambda',
+        updated_at: new Date(),
+      }).where('id', '=', job.id).execute()
+      throw error
+    }
+  } else {
+    void runOpsJob({ jobId: job.id, task, payload }).catch((error: unknown) => {
+      request.log.error({ err: error, jobId: job.id, task }, 'Local operations job failed')
+    })
+  }
+  return job.id
+}

@@ -2,6 +2,7 @@ export const appConfig = {
   logoText: 'STAGE',
   fallbackOverview: 'No description is available for this title.',
   metricsBatchSize: 20,
+  apiBaseUrl: import.meta.env.VITE_API_BASE_URL as string | undefined,
   engagementHeartbeatMs: 15000,
   idleThresholdMs: 60000,
   tileImpressionHoldMs: 500,

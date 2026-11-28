@@ -21,6 +21,7 @@ export const flagsmithService = {
     try {
       await flagsmith.init({
         environmentID: environmentId,
+        api: import.meta.env.VITE_FLAGSMITH_API_URL as string | undefined,
         identity: userId,
         traits: {
           country: traits.country,

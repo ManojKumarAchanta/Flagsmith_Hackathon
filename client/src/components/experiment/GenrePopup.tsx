@@ -6,6 +6,7 @@ import { useAppDispatch, useAppSelector } from '@/app/hooks'
 import { setGenrePreference, dismissGenrePopup } from '@/features/preferences/slice'
 import { trackEvent } from '@/services/metricsService'
 import { flagsmithService } from '@/services/flagsmithService'
+import { apiRequest, isApiConfigured } from '@/services/apiService'
 
 export function GenrePopup({ onClose }: { onClose: () => void }) {
   const dispatch = useAppDispatch()
@@ -16,10 +17,23 @@ export function GenrePopup({ onClose }: { onClose: () => void }) {
     ? current.filter((value) => value !== id)
     : current.length < max ? [...current, id] : current)
 
-  const save = () => {
+  const [error, setError] = useState('')
+  const save = async () => {
+    setError('')
+    if (isApiConfigured) {
+      try {
+        await apiRequest('/users/me/preferences', {
+          method: 'PATCH',
+          body: JSON.stringify({ genrePreference: selected.map(String) }),
+        })
+      } catch (saveError) {
+        setError(saveError instanceof Error ? saveError.message : 'Unable to save preferences.')
+        return
+      }
+    }
     dispatch(setGenrePreference(selected))
     dispatch(trackEvent({ eventType: 'genre_selected', genreIds: selected }))
-    if (user) flagsmithService.setTraits({
+    if (user && !isApiConfigured) flagsmithService.setTraits({
       country: user.country, region: user.region, lastLogin: user.lastLogin,
       isActive: true, platform: 'web', genrePreference: selected,
     })
@@ -42,6 +56,7 @@ export function GenrePopup({ onClose }: { onClose: () => void }) {
           ))}
         </div>
         <div className="mt-8 flex justify-end gap-3">
+          {error && <p role="alert" className="mr-auto text-sm text-primary">{error}</p>}
           <button onClick={dismiss} className="px-4 py-2 text-muted">Not now</button>
           <button onClick={save} disabled={!selected.length} className="rounded bg-primary px-5 py-2 font-bold disabled:opacity-50">Save</button>
         </div>

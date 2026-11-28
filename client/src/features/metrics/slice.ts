@@ -9,7 +9,7 @@ export interface MetricsState {
   lastActiveAt: string
 }
 
-const sessionId = crypto.randomUUID()
+const sessionId = localStorage.getItem('stage-session-id') ?? crypto.randomUUID()
 const savedEvents = localStorage.getItem('stage-metrics')
 let parsedEvents: MetricEvent[] = []
 if (savedEvents) {
@@ -31,6 +31,11 @@ const metricsSlice = createSlice({
       state.events.push(action.payload)
       state.lastActiveAt = action.payload.timestamp
     },
+    setSessionId: (state, action: { payload: string }) => {
+      state.sessionId = action.payload
+      state.sessionStartedAt = Date.now()
+      localStorage.setItem('stage-session-id', action.payload)
+    },
     addActiveTime: (state, action: { payload: number }) => {
       state.activeMilliseconds += action.payload
       state.lastActiveAt = new Date().toISOString()
@@ -38,5 +43,5 @@ const metricsSlice = createSlice({
   },
 })
 
-export const { recordEvent, addActiveTime } = metricsSlice.actions
+export const { recordEvent, addActiveTime, setSessionId } = metricsSlice.actions
 export default metricsSlice.reducer

@@ -4,8 +4,10 @@ import { trackEvent } from '@/services/metricsService'
 import { recordEvent } from './slice'
 import type { MetricEvent } from '@/types/metrics'
 import { appConfig } from '@/config/app.config'
+import { apiRequest, isApiConfigured } from '@/services/apiService'
 
 export const metricsListener = createListenerMiddleware()
+let flushInProgress: Promise<void> | null = null
 
 metricsListener.startListening({
   actionCreator: trackEvent,
@@ -45,16 +47,40 @@ metricsListener.startListening({
   effect: async (_action, listenerApi) => {
     const state = listenerApi.getState() as RootState
     localStorage.setItem('stage-metrics', JSON.stringify(state.metrics.events))
-    if (state.metrics.events.length % appConfig.metricsBatchSize !== 0) return
-    const batch = state.metrics.events.slice(-appConfig.metricsBatchSize)
-    if (appConfig.endpoints.metrics) {
-      await fetch(appConfig.endpoints.metrics, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(batch),
-      })
-    } else {
-      console.info('[Stage metrics batch]', batch)
-    }
+    const sentCount = Number(localStorage.getItem('stage-metrics-sent') ?? 0)
+    const isSessionEnding = state.metrics.events.at(-1)?.eventType === 'session_end'
+    if ((!isSessionEnding && state.metrics.events.length - sentCount < appConfig.metricsBatchSize) || flushInProgress) return
+    flushInProgress = (async () => {
+      let cursor = sentCount
+      try {
+        while (true) {
+          const currentState = listenerApi.getState() as RootState
+          const unsent = currentState.metrics.events
+          const pending = unsent.length - cursor
+          const closingSession = unsent.at(-1)?.eventType === 'session_end'
+          if (pending < appConfig.metricsBatchSize && !(closingSession && pending > 0)) break
+          const batch = unsent.slice(cursor, cursor + appConfig.metricsBatchSize)
+          if (isApiConfigured) {
+            await apiRequest('/metrics/events', { method: 'POST', body: JSON.stringify({ events: batch }) })
+          } else if (appConfig.endpoints.metrics) {
+            const response = await fetch(appConfig.endpoints.metrics, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ events: batch }),
+            })
+            if (!response.ok) throw new Error(`Metrics endpoint returned ${response.status}`)
+          } else {
+            console.info('[Stage metrics batch]', batch)
+          }
+          cursor += batch.length
+          localStorage.setItem('stage-metrics-sent', String(cursor))
+        }
+      } catch (error) {
+        console.error('Unable to flush metrics batch', error)
+      } finally {
+        flushInProgress = null
+      }
+    })()
+    await flushInProgress
   },
 })
