@@ -16,6 +16,7 @@ locals {
   api_entry       = "${path.module}/../../server/dist/lambda.js"
   ops_entry       = "${path.module}/../../server/dist/ops-lambda.js"
   migrate_entry   = "${path.module}/../../server/dist/migrate-lambda.js"
+  rds_ca_bundle   = "${path.module}/../../server/rds-ca-bundle.pem"
   module_manifest = "{\"type\":\"module\"}"
 }
 
@@ -30,6 +31,10 @@ data "archive_file" "api" {
     content  = local.module_manifest
     filename = "package.json"
   }
+  source {
+    content  = file(local.rds_ca_bundle)
+    filename = "rds-ca-bundle.pem"
+  }
 }
 
 data "archive_file" "ops" {
@@ -43,6 +48,10 @@ data "archive_file" "ops" {
     content  = local.module_manifest
     filename = "package.json"
   }
+  source {
+    content  = file(local.rds_ca_bundle)
+    filename = "rds-ca-bundle.pem"
+  }
 }
 
 data "archive_file" "migrate" {
@@ -55,6 +64,10 @@ data "archive_file" "migrate" {
   source {
     content  = local.module_manifest
     filename = "package.json"
+  }
+  source {
+    content  = file(local.rds_ca_bundle)
+    filename = "rds-ca-bundle.pem"
   }
 }
 

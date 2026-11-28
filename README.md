@@ -159,6 +159,8 @@ flagsmith_warehouse_secret = "YOUR_FLAGSMITH_WAREHOUSE_SECRET"
 
 Build the Lambda bundles, then initialize and apply Terraform from the repository root:
 
+Terraform packages `server/rds-ca-bundle.pem` with each database-using Lambda so Node.js can verify RDS TLS certificates. This is the AWS global RDS CA bundle; refresh it from [AWS's RDS trust store](https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem) when updating the bundle.
+
 ```sh
 (cd server && npm ci && npm run build)
 cd infra/terraform

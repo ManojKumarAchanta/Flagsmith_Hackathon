@@ -50,6 +50,7 @@ resource "aws_lambda_function" "api" {
   environment {
     variables = {
       NODE_ENV                   = "production"
+      NODE_EXTRA_CA_CERTS        = "/var/task/rds-ca-bundle.pem"
       DATABASE_URL               = "postgresql://${var.db_username}:${urlencode(var.db_password)}@${aws_db_instance.main.address}:5432/app?sslmode=require"
       JWT_SECRET                 = var.jwt_secret
       ADMIN_KEY                  = var.admin_key
@@ -84,6 +85,7 @@ resource "aws_lambda_function" "ops" {
   environment {
     variables = {
       NODE_ENV                  = "production"
+      NODE_EXTRA_CA_CERTS       = "/var/task/rds-ca-bundle.pem"
       DATABASE_URL              = "postgresql://${var.db_username}:${urlencode(var.db_password)}@${aws_db_instance.main.address}:5432/app?sslmode=require"
       JWT_SECRET                = var.jwt_secret
       ADMIN_KEY                 = var.admin_key
@@ -115,6 +117,7 @@ resource "aws_lambda_function" "migrate" {
   environment {
     variables = {
       NODE_ENV             = "production"
+      NODE_EXTRA_CA_CERTS  = "/var/task/rds-ca-bundle.pem"
       DATABASE_URL         = "postgresql://${var.db_username}:${urlencode(var.db_password)}@${aws_db_instance.main.address}:5432/app?sslmode=require"
       JWT_SECRET           = var.jwt_secret
       ADMIN_KEY            = var.admin_key
