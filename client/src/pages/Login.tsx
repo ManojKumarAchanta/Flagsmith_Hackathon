@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
+import { BrandLogo } from '@/components/common/BrandLogo'
 import { authService } from '@/services/authService'
 import { useAppDispatch } from '@/app/hooks'
 import { login } from '@/features/auth/slice'
@@ -7,31 +8,34 @@ import { resolveExperiment, setSegment } from '@/features/experiment/slice'
 import { trackEvent } from '@/services/metricsService'
 import { isApiConfigured } from '@/services/apiService'
 import { setSessionId } from '@/features/metrics/slice'
+import {
+  SUPPORTED_LOCATIONS,
+  detectBrowserDevice,
+  detectBrowserLocation,
+} from '@/utils/browserContext'
 
-const SIGNUP_COUNTRIES = [
-  { country: 'India', region: 'IN', language: 'hi-IN' },
-  { country: 'United States', region: 'US', language: 'en-US' },
-  { country: 'South Korea', region: 'KR', language: 'ko-KR' },
-  { country: 'Japan', region: 'JP', language: 'ja-JP' },
-  { country: 'France', region: 'FR', language: 'fr-FR' },
-  { country: 'Spain', region: 'ES', language: 'es-ES' },
-  { country: 'Brazil', region: 'BR', language: 'pt-BR' },
-  { country: 'Mexico', region: 'MX', language: 'es-MX' },
-] as const
+const INPUT_CLASS =
+  'w-full rounded-md border border-white/15 bg-elevated/90 px-3.5 py-3 text-sm text-white placeholder:text-muted/70 transition focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/40'
 
 export function Login() {
   const users = authService.listUsers()
+  const detectedLocation = detectBrowserLocation()
+  const detectedDevice = detectBrowserDevice()
+
   const [mode, setMode] = useState<'signin' | 'signup'>('signin')
   const [selected, setSelected] = useState(users[0]?.id ?? '')
   const [customId, setCustomId] = useState('')
   const [loginPassword, setLoginPassword] = useState('')
+  const [showLoginPassword, setShowLoginPassword] = useState(false)
 
   const [name, setName] = useState('')
   const [signupId, setSignupId] = useState('')
   const [email, setEmail] = useState('')
   const [signupPassword, setSignupPassword] = useState('')
-  const [countryIndex, setCountryIndex] = useState(0)
-  const [deviceType, setDeviceType] = useState<'desktop' | 'mobile' | 'tablet'>('desktop')
+  const [showSignupPassword, setShowSignupPassword] = useState(false)
+  const [countryIndex, setCountryIndex] = useState(() =>
+    Math.max(0, SUPPORTED_LOCATIONS.findIndex((loc) => loc.region === detectedLocation.region)),
+  )
 
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -96,7 +100,7 @@ export function Login() {
     setSubmitting(true)
     setError('')
     try {
-      const locale = SIGNUP_COUNTRIES[countryIndex] ?? SIGNUP_COUNTRIES[0]
+      const locale = SUPPORTED_LOCATIONS[countryIndex] ?? detectedLocation
       const response = await authService.signup({
         name: name.trim(),
         externalId: signupId.trim() || undefined,
@@ -105,7 +109,7 @@ export function Login() {
         country: locale.country,
         region: locale.region,
         language: locale.language,
-        deviceType,
+        deviceType: detectedDevice,
       })
       applyApiAuth(response)
       navigate('/')
@@ -117,68 +121,194 @@ export function Login() {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-background p-4">
-      <div className="w-full max-w-md rounded-lg bg-surface p-6">
-        <h1 className="text-3xl font-black text-primary">STAGE</h1>
+    <main className="relative flex min-h-screen items-center justify-center overflow-hidden bg-background p-4">
+      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top,_rgb(var(--color-primary)/0.22),_transparent_55%)]" />
+      <div className="animate-fade-in-up relative w-full max-w-md rounded-xl border border-white/10 bg-surface/95 p-7 shadow-2xl shadow-black/80 backdrop-blur-md">
+        <div className="flex items-center justify-between">
+          <BrandLogo size="lg" />
+          <span className="rounded-full border border-white/10 bg-elevated/80 px-2.5 py-0.5 text-[11px] font-medium text-muted">
+            Originals & Cinema
+          </span>
+        </div>
 
-        <div className="mt-4 grid grid-cols-2 gap-2 rounded bg-elevated p-1">
+        <div className="mt-5 grid grid-cols-2 gap-1.5 rounded-lg bg-background/80 p-1">
           <button
             type="button"
             onClick={() => { setMode('signin'); setError('') }}
-            className={`rounded py-2 text-sm font-semibold ${mode === 'signin' ? 'bg-primary text-white' : 'text-muted'}`}
+            className={`rounded-md py-2 text-sm font-semibold transition ${
+              mode === 'signin' ? 'bg-primary text-white shadow' : 'text-muted hover:text-white'
+            }`}
           >
             Sign In
           </button>
           <button
             type="button"
             onClick={() => { setMode('signup'); setError('') }}
-            className={`rounded py-2 text-sm font-semibold ${mode === 'signup' ? 'bg-primary text-white' : 'text-muted'}`}
+            className={`rounded-md py-2 text-sm font-semibold transition ${
+              mode === 'signup' ? 'bg-primary text-white shadow' : 'text-muted hover:text-white'
+            }`}
           >
             Sign Up
           </button>
         </div>
 
         {mode === 'signin' ? (
-          <>
-            <p className="mt-4 text-sm text-muted">Choose a mock profile or enter your User ID</p>
-            <select value={selected} onChange={(event) => setSelected(event.target.value)} className="mt-3 w-full rounded border border-elevated bg-elevated p-3">
-              {users.map((user) => <option key={user.id} value={user.id}>{user.name} · {user.country}</option>)}
-            </select>
-            <input value={customId} onChange={(event) => setCustomId(event.target.value)} placeholder="Or enter a user ID (e.g. mock-user-000001)" className="mt-3 w-full rounded border border-elevated bg-elevated p-3" />
-            <input type="password" value={loginPassword} onChange={(event) => setLoginPassword(event.target.value)} placeholder="Password (required for signed-up accounts)" className="mt-3 w-full rounded border border-elevated bg-elevated p-3" />
-            {error && <p role="alert" className="mt-3 text-sm text-primary">{error}</p>}
-            <button onClick={submitSignIn} disabled={submitting} className="mt-5 w-full rounded bg-primary py-3 font-bold disabled:opacity-60">
-              {submitting ? 'Signing in…' : 'Continue'}
-            </button>
-          </>
-        ) : (
-          <form onSubmit={submitSignUp} className="mt-4 space-y-3">
-            <input required value={name} onChange={(event) => setName(event.target.value)} placeholder="Full name" className="w-full rounded border border-elevated bg-elevated p-3" />
-            <input value={signupId} onChange={(event) => setSignupId(event.target.value)} placeholder="Custom User ID (optional, auto-generated if blank)" className="w-full rounded border border-elevated bg-elevated p-3" />
-            <input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="Email (optional)" className="w-full rounded border border-elevated bg-elevated p-3" />
-            <input required minLength={6} type="password" value={signupPassword} onChange={(event) => setSignupPassword(event.target.value)} placeholder="Password (min 6 characters)" className="w-full rounded border border-elevated bg-elevated p-3" />
-            <div className="grid grid-cols-2 gap-2">
-              <select value={countryIndex} onChange={(event) => setCountryIndex(Number(event.target.value))} className="rounded border border-elevated bg-elevated p-3 text-sm">
-                {SIGNUP_COUNTRIES.map((item, idx) => <option key={item.region} value={idx}>{item.country}</option>)}
-              </select>
-              <select value={deviceType} onChange={(event) => setDeviceType(event.target.value as 'desktop' | 'mobile' | 'tablet')} className="rounded border border-elevated bg-elevated p-3 text-sm">
-                <option value="desktop">Desktop</option>
-                <option value="mobile">Mobile</option>
-                <option value="tablet">Tablet</option>
+          <div className="mt-5 space-y-3.5">
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-muted">
+                Quick Mock Profile
+              </label>
+              <select
+                value={selected}
+                onChange={(event) => setSelected(event.target.value)}
+                className={INPUT_CLASS}
+              >
+                {users.map((user) => (
+                  <option key={user.id} value={user.id} className="bg-surface text-white">
+                    {user.name} · {user.country}
+                  </option>
+                ))}
               </select>
             </div>
-            {error && <p role="alert" className="text-sm text-primary">{error}</p>}
-            <button type="submit" disabled={submitting} className="w-full rounded bg-primary py-3 font-bold disabled:opacity-60">
+
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-muted">
+                Or Custom User ID
+              </label>
+              <input
+                value={customId}
+                onChange={(event) => setCustomId(event.target.value)}
+                placeholder="e.g. mock-user-000001"
+                className={INPUT_CLASS}
+              />
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-muted">
+                Password <span className="font-normal normal-case text-muted/70">(if registered)</span>
+              </label>
+              <div className="relative">
+                <input
+                  type={showLoginPassword ? 'text' : 'password'}
+                  value={loginPassword}
+                  onChange={(event) => setLoginPassword(event.target.value)}
+                  placeholder="Leave blank for mock profiles"
+                  className={`${INPUT_CLASS} pr-14`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowLoginPassword((prev) => !prev)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-muted hover:text-white"
+                >
+                  {showLoginPassword ? 'Hide' : 'Show'}
+                </button>
+              </div>
+            </div>
+
+            {error && <p role="alert" className="rounded bg-primary/15 px-3 py-2 text-sm text-primary">{error}</p>}
+
+            <button
+              type="button"
+              onClick={submitSignIn}
+              disabled={submitting}
+              className="mt-2 w-full rounded-md bg-primary py-3 text-sm font-bold text-white shadow-lg shadow-primary/25 transition hover:bg-hover disabled:opacity-60"
+            >
+              {submitting ? 'Signing in…' : 'Sign In'}
+            </button>
+          </div>
+        ) : (
+          <form onSubmit={submitSignUp} className="mt-5 space-y-3.5">
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-muted">Full Name</label>
+              <input
+                required
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                placeholder="Jane Doe"
+                className={INPUT_CLASS}
+              />
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-muted">
+                User ID <span className="font-normal normal-case text-muted/70">(optional)</span>
+              </label>
+              <input
+                value={signupId}
+                onChange={(event) => setSignupId(event.target.value)}
+                placeholder="Auto-generated if left blank"
+                className={INPUT_CLASS}
+              />
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-muted">
+                Email <span className="font-normal normal-case text-muted/70">(optional)</span>
+              </label>
+              <input
+                type="email"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                placeholder="you@example.com"
+                className={INPUT_CLASS}
+              />
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-muted">Password</label>
+              <div className="relative">
+                <input
+                  required
+                  minLength={6}
+                  type={showSignupPassword ? 'text' : 'password'}
+                  value={signupPassword}
+                  onChange={(event) => setSignupPassword(event.target.value)}
+                  placeholder="At least 6 characters"
+                  className={`${INPUT_CLASS} pr-14`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowSignupPassword((prev) => !prev)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-muted hover:text-white"
+                >
+                  {showSignupPassword ? 'Hide' : 'Show'}
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-muted">
+                Home Country <span className="font-normal normal-case text-muted/70">(auto-detected from browser)</span>
+              </label>
+              <select
+                value={countryIndex}
+                onChange={(event) => setCountryIndex(Number(event.target.value))}
+                className={INPUT_CLASS}
+              >
+                {SUPPORTED_LOCATIONS.map((item, idx) => (
+                  <option key={item.region} value={idx} className="bg-surface text-white">
+                    {item.country} ({item.region})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex items-center justify-between rounded-md border border-white/10 bg-background/60 px-3 py-2 text-xs text-muted">
+              <span>Browser Device: <strong className="capitalize text-white">{detectedDevice}</strong></span>
+              <span>Locale: <strong className="text-white">{detectedLocation.region}</strong></span>
+            </div>
+
+            {error && <p role="alert" className="rounded bg-primary/15 px-3 py-2 text-sm text-primary">{error}</p>}
+
+            <button
+              type="submit"
+              disabled={submitting}
+              className="w-full rounded-md bg-primary py-3 text-sm font-bold text-white shadow-lg shadow-primary/25 transition hover:bg-hover disabled:opacity-60"
+            >
               {submitting ? 'Creating account…' : 'Create Account'}
             </button>
           </form>
         )}
-
-        <div className="mt-4 text-center">
-          <Link to="/admin/users" className="text-xs text-muted underline hover:text-text">
-            Admin: Users & Activity Dashboard →
-          </Link>
-        </div>
       </div>
     </main>
   )

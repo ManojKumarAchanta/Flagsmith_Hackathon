@@ -51,4 +51,9 @@ export const authService = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  updateLocation: (payload: { country: string; region: string; language?: string }): Promise<{ country: string; region: string; language: string }> =>
+    apiRequest('/users/me/location', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
 }

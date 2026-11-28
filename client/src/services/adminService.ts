@@ -97,4 +97,59 @@ export const adminService = {
     apiRequest<AdminUserActivityResponse>(`/admin/users/${encodeURIComponent(userId)}/activity?limit=${limit}`, {
       headers: { 'X-Admin-Key': adminKey },
     }),
+
+  getAnalyticsOverview: (adminKey: string): Promise<{
+    treatment: { users: string; sessions: string; active_seconds: string; impressions: string; clicks: string; detail_opens: string } | null
+    control: { users: string; sessions: string; active_seconds: string; impressions: string; clicks: string; detail_opens: string } | null
+    ctr: { treatment: number | null; control: number | null }
+    engagementSecondsPerUser: { treatment: number; control: number }
+    upliftMultiple: number | null
+    targetMultiple: number
+  }> =>
+    apiRequest('/analytics/overview', {
+      headers: { 'X-Admin-Key': adminKey },
+    }),
+
+  getAnalyticsFunnel: (adminKey: string): Promise<{
+    rows: Array<{ segment: Segment; event_type: string; count: string }>
+  }> =>
+    apiRequest('/analytics/funnel', {
+      headers: { 'X-Admin-Key': adminKey },
+    }),
+
+  getAnalyticsByRail: (adminKey: string): Promise<{
+    rows: Array<{ rail_id: string; segment: Segment; country: string; impressions: string; clicks: string; ctr: number | null; detail_opens: string }>
+  }> =>
+    apiRequest('/analytics/by-rail', {
+      headers: { 'X-Admin-Key': adminKey },
+    }),
+
+  getAnalyticsByCountry: (adminKey: string): Promise<{
+    rows: Array<{ country: string; segment: Segment; events: string; impressions: string; clicks: string }>
+  }> =>
+    apiRequest('/analytics/by-country', {
+      headers: { 'X-Admin-Key': adminKey },
+    }),
+
+  triggerJob: (
+    adminKey: string,
+    task: 'seed_catalogue' | 'onboard_users' | 'rollout' | 'flagsmith_sync' | 'recompute_scores' | 'refresh_active' | 'refresh_analytics',
+    payload: Record<string, unknown> = {},
+  ): Promise<{ jobId: string }> =>
+    apiRequest('/admin/jobs', {
+      method: 'POST',
+      headers: { 'X-Admin-Key': adminKey },
+      body: JSON.stringify({ task, payload }),
+    }),
+
+  getJobStatus: (adminKey: string, jobId: string): Promise<{
+    id: string
+    task: string
+    status: 'queued' | 'running' | 'completed' | 'failed'
+    result: Record<string, unknown> | null
+    error: string | null
+  }> =>
+    apiRequest(`/admin/jobs/${encodeURIComponent(jobId)}`, {
+      headers: { 'X-Admin-Key': adminKey },
+    }),
 }

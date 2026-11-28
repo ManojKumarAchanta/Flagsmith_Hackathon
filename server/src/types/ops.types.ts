@@ -26,6 +26,7 @@ export interface OnboardUsersPayload {
   active?: number
   seed?: number
   activeWindowDays?: number
+  flush?: boolean
 }
 
 export interface RolloutPayload {

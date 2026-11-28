@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { Navbar } from '@/components/layout/Navbar'
 import { useAppDispatch } from '@/app/hooks'
 import { login } from '@/features/auth/slice'
@@ -44,6 +44,8 @@ export function AdminUsers() {
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null)
   const [activity, setActivity] = useState<AdminUserActivityResponse | null>(null)
   const [activityLoading, setActivityLoading] = useState(false)
+  const [jobMessage, setJobMessage] = useState('')
+  const [runningJob, setRunningJob] = useState(false)
 
   const loadUsers = useCallback(async (keyToUse: string) => {
     if (!keyToUse) return
@@ -118,6 +120,22 @@ export function AdminUsers() {
     setActivity(null)
   }
 
+  const runAdminOperation = async (
+    task: 'seed_catalogue' | 'onboard_users' | 'rollout' | 'flagsmith_sync' | 'recompute_scores' | 'refresh_analytics',
+    payload: Record<string, unknown> = {},
+  ) => {
+    setRunningJob(true)
+    setJobMessage(`Starting ${task}…`)
+    try {
+      const { jobId } = await adminService.triggerJob(adminKey, task, payload)
+      setJobMessage(`Queued ${task} (job ${jobId.slice(0, 8)}…)`)
+    } catch (err) {
+      setJobMessage(err instanceof Error ? err.message : `Failed to start ${task}`)
+    } finally {
+      setRunningJob(false)
+    }
+  }
+
   const openActivity = async (userId: string) => {
     setSelectedUserId(userId)
     setActivityLoading(true)
@@ -165,9 +183,20 @@ export function AdminUsers() {
             <p className="mt-1 text-sm text-muted">Inspect all seeded users, segments, sessions, and event activity</p>
           </div>
           {adminKey && (
-            <button onClick={lockAdmin} className="rounded bg-elevated px-4 py-2 text-sm hover:bg-surface">
-              Lock Admin Key
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-md bg-primary px-3.5 py-2 text-sm font-semibold text-white">
+                Users & Activity
+              </span>
+              <Link
+                to="/analytics"
+                className="rounded-md border border-white/15 bg-surface px-3.5 py-2 text-sm font-medium text-white hover:border-primary"
+              >
+                Analytics
+              </Link>
+              <button onClick={lockAdmin} className="rounded-md bg-elevated px-3.5 py-2 text-sm hover:bg-surface">
+                Lock Admin Key
+              </button>
+            </div>
           )}
         </div>
 
@@ -191,6 +220,53 @@ export function AdminUsers() {
           </form>
         ) : (
           <>
+            <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/10 bg-surface p-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="mr-2 text-xs font-semibold uppercase tracking-wider text-muted">Operations:</span>
+                <button
+                  type="button"
+                  disabled={runningJob}
+                  onClick={() => void runAdminOperation('onboard_users', { total: 6000, active: 4000, seed: 2026, flush: true })}
+                  className="rounded bg-elevated px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary disabled:opacity-50"
+                >
+                  Flush & Reseed 6k Users
+                </button>
+                <button
+                  type="button"
+                  disabled={runningJob}
+                  onClick={() => void runAdminOperation('rollout', { base: 'total', treatmentPct: 10, controlPct: 10 })}
+                  className="rounded bg-elevated px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary disabled:opacity-50"
+                >
+                  Run 10/10 Rollout
+                </button>
+                <button
+                  type="button"
+                  disabled={runningJob}
+                  onClick={() => void runAdminOperation('recompute_scores')}
+                  className="rounded bg-elevated px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary disabled:opacity-50"
+                >
+                  Recompute Scores
+                </button>
+                <button
+                  type="button"
+                  disabled={runningJob}
+                  onClick={() => void runAdminOperation('flagsmith_sync')}
+                  className="rounded bg-elevated px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary disabled:opacity-50"
+                >
+                  Sync Flagsmith
+                </button>
+                <button
+                  type="button"
+                  disabled={runningJob}
+                  onClick={() => void runAdminOperation('refresh_analytics')}
+                  className="rounded bg-elevated px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary disabled:opacity-50"
+                >
+                  Refresh Analytics
+                </button>
+              </div>
+              {jobMessage && <span className="text-xs text-accent">{jobMessage}</span>}
+            </div>
+
             {data && (
               <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
                 <div className="rounded-lg bg-surface p-4">

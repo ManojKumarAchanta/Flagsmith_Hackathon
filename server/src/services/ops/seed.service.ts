@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import catalogue from '../../../../client/public/drama_catalogue.json' with { type: 'json' }
 import { config } from '../../config.js'
+import { buildRealisticName } from '../../constants/names.constants.js'
 import {
   CATALOGUE_SEED_BATCH_SIZE,
   DEVICE_TYPES,
@@ -72,14 +73,19 @@ export async function seedCatalogue(): Promise<{ seeded: number }> {
 /** Generates and upserts synthetic demo users across configured countries and devices. */
 export async function onboardUsers(
   payload: OnboardUsersPayload | Record<string, unknown>,
-): Promise<{ total: number; active: number; inactive: number }> {
+): Promise<{ total: number; active: number; inactive: number; flushed: boolean }> {
   const total = Number(payload.total ?? ONBOARD_DEFAULTS.TOTAL_USERS)
   const active = Number(payload.active ?? ONBOARD_DEFAULTS.ACTIVE_USERS)
   const seed = Number(payload.seed ?? ONBOARD_DEFAULTS.SEED)
   const activeWindowDays = Number(payload.activeWindowDays ?? config.ACTIVE_WINDOW_DAYS)
+  const flush = payload.flush === true
 
   if (!Number.isInteger(total) || total < 1 || !Number.isInteger(active) || active < 0 || active > total) {
     throw new Error('Invalid total/active counts')
+  }
+
+  if (flush) {
+    await db.deleteFrom('users').where('external_id', 'like', 'mock-user-%').execute()
   }
 
   const random = seededRandom(seed)
@@ -94,7 +100,7 @@ export async function onboardUsers(
 
     return {
       external_id: userId,
-      name: `Viewer ${index + 1}`,
+      name: buildRealisticName(country.region, Math.floor(index / USER_COUNTRIES.length)),
       email: null,
       country: country.country,
       region: country.region,
@@ -129,5 +135,5 @@ export async function onboardUsers(
       .execute()
   }
 
-  return { total, active, inactive: total - active }
+  return { total, active, inactive: total - active, flushed: flush }
 }

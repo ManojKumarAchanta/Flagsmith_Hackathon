@@ -5,13 +5,14 @@ export default {
   theme: {
     extend: {
       colors: {
-        background: '#141414',
-        surface: '#181818',
-        elevated: '#2F2F2F',
-        primary: '#E50914',
-        hover: '#F40612',
-        text: '#FFFFFF',
-        muted: '#B3B3B3',
+        background: 'rgb(var(--color-background) / <alpha-value>)',
+        surface: 'rgb(var(--color-surface) / <alpha-value>)',
+        elevated: 'rgb(var(--color-elevated) / <alpha-value>)',
+        primary: 'rgb(var(--color-primary) / <alpha-value>)',
+        hover: 'rgb(var(--color-hover) / <alpha-value>)',
+        accent: 'rgb(var(--color-accent) / <alpha-value>)',
+        text: 'rgb(var(--color-text) / <alpha-value>)',
+        muted: 'rgb(var(--color-muted) / <alpha-value>)',
       },
       fontFamily: { sans: ['system-ui', 'Segoe UI', 'Noto Sans', 'sans-serif'] },
       transitionDuration: { 300: '300ms' },

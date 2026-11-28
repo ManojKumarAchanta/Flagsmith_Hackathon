@@ -2,8 +2,57 @@
 @tailwind components;
 @tailwind utilities;
 
-html { background: #141414; }
-body { margin: 0; min-width: 320px; min-height: 100vh; background: #141414; }
+:root {
+  --color-background: 11 13 20;
+  --color-surface: 19 23 36;
+  --color-elevated: 31 38 59;
+  --color-primary: 255 107 53;
+  --color-hover: 255 133 82;
+  --color-accent: 46 196 182;
+  --color-text: 248 250 252;
+  --color-muted: 148 163 184;
+}
+
+html {
+  background: rgb(var(--color-background));
+  color: rgb(var(--color-text));
+  scroll-behavior: smooth;
+}
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+  background: rgb(var(--color-background));
+  color: rgb(var(--color-text));
+  -webkit-font-smoothing: antialiased;
+}
 * { box-sizing: border-box; }
 .scrollbar-hide::-webkit-scrollbar { display: none; }
 .scrollbar-hide { scrollbar-width: none; }
+
+@keyframes heroZoom {
+  0% { transform: scale(1); }
+  100% { transform: scale(1.07); }
+}
+
+@keyframes fadeInUp {
+  0% { opacity: 0; transform: translateY(12px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes slideProgress {
+  0% { width: 0%; }
+  100% { width: 100%; }
+}
+
+.animate-hero-zoom {
+  animation: heroZoom 16s ease-out forwards;
+}
+
+.animate-fade-in-up {
+  animation: fadeInUp 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-slide-progress {
+  animation: slideProgress 7s linear forwards;
+}

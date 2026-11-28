@@ -15,6 +15,10 @@ on:
         description: Seed synthetic demo users
         type: boolean
         default: true
+      flush_users:
+        description: Flush existing mock-user-* records before re-seeding realistic names
+        type: boolean
+        default: false
       total_users:
         description: Total synthetic users to onboard
         type: string
@@ -146,7 +150,7 @@ jobs:
           fi
 
           if [ "${{ inputs.onboard_users != false }}" = "true" ]; then
-            ONBOARD_PAYLOAD="{\"total\":${{ inputs.total_users || '6000' }},\"active\":${{ inputs.active_users || '4000' }},\"seed\":${{ inputs.seed || '2026' }}}"
+            ONBOARD_PAYLOAD="{\"total\":${{ inputs.total_users || '6000' }},\"active\":${{ inputs.active_users || '4000' }},\"seed\":${{ inputs.seed || '2026' }},\"flush\":${{ inputs.flush_users == true }}}"
             invoke_ops onboard_users 00000000-0000-4000-8000-000000000102 "$ONBOARD_PAYLOAD"
           fi
 

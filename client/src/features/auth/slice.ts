@@ -23,6 +23,11 @@ const authSlice = createSlice({
       localStorage.setItem('stage-auth', JSON.stringify(action.payload.user))
       if (action.payload.token) localStorage.setItem('stage-token', action.payload.token)
     },
+    updateUserLocation: (state, action: { payload: { country: string; region: string } }) => {
+      if (!state.user) return
+      state.user = { ...state.user, country: action.payload.country, region: action.payload.region }
+      localStorage.setItem('stage-auth', JSON.stringify(state.user))
+    },
     logout: (state) => {
       state.user = null
       state.isAuthenticated = false
@@ -34,5 +39,5 @@ const authSlice = createSlice({
   },
 })
 
-export const { login, logout } = authSlice.actions
+export const { login, updateUserLocation, logout } = authSlice.actions
 export default authSlice.reducer

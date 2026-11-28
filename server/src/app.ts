@@ -63,6 +63,11 @@ const signupSchema = z.object({
   deviceType: z.enum(['mobile', 'tablet', 'desktop']).default('desktop'),
 })
 const preferencesSchema = z.object({ genrePreference: z.array(z.string().max(64)).max(20) })
+const locationSchema = z.object({
+  country: z.string().trim().min(2).max(80),
+  region: z.string().trim().length(2),
+  language: z.string().trim().min(2).max(16).optional(),
+})
 const rolloutSchema = z.object({
   base: z.enum(['total', 'active']).default('total'),
   treatmentPct: z.number().min(0).max(100),
@@ -100,7 +105,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(rateLimit, { global: false })
   await app.register(jwt, { secret: config.JWT_SECRET })
   await app.register(swagger, {
-    openapi: { info: { title: 'Stage API', version: '1.0.0' } },
+    openapi: { info: { title: 'ZUVIRA API', version: '1.0.0' } },
   })
   await app.register(swaggerUi, {
     routePrefix: '/svc/docs',
@@ -279,6 +284,26 @@ export async function buildApp(): Promise<FastifyInstance> {
       genrePreference: user.genre_preference,
     }).catch((error: unknown) => request.log.warn({ err: error }, 'Flagsmith preference sync failed'))
     return { genrePreference: user.genre_preference }
+  })
+
+  app.patch('/svc/v1/users/me/location', authenticated, async (request, reply) => {
+    const parsed = locationSchema.safeParse(request.body)
+    if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() })
+    const userId = (request.user as { sub: string }).sub
+    const updateValues: { country: string; region: string; language?: string } = {
+      country: parsed.data.country,
+      region: parsed.data.region.toUpperCase(),
+    }
+    if (parsed.data.language) updateValues.language = parsed.data.language
+    const user = await db.updateTable('users').set(updateValues)
+      .where('id', '=', userId).returningAll().executeTakeFirst()
+    if (!user) return reply.code(404).send({ error: 'User not found' })
+    await syncFlagsmithIdentity({
+      userId: user.external_id, segment: user.segment, country: user.country, region: user.region,
+      lastLogin: user.last_login_at?.toISOString() ?? null, isActive: user.is_active,
+      genrePreference: user.genre_preference,
+    }).catch((error: unknown) => request.log.warn({ err: error }, 'Flagsmith location sync failed'))
+    return { country: user.country, region: user.region, language: user.language }
   })
 
   app.get('/svc/v1/catalogue/items', async (request) => {
@@ -540,7 +565,7 @@ export async function buildApp(): Promise<FastifyInstance> {
     const fields = ['event_id', 'user_id', 'session_id', 'segment', 'event_type', 'rail_id', 'rail_position', 'tile_position', 'item_key', 'country', 'region', 'occurred_at'] as const
     const escapeCsv = (value: unknown) => `"${String(value ?? '').replaceAll('"', '""')}"`
     const csv = [fields.join(','), ...rows.map((row) => fields.map((field) => escapeCsv(row[field])).join(','))].join('\n')
-    return reply.type('text/csv; charset=utf-8').header('content-disposition', 'attachment; filename="stage-events.csv"').send(csv)
+    return reply.type('text/csv; charset=utf-8').header('content-disposition', 'attachment; filename="zuvira-events.csv"').send(csv)
   })
 
   app.post('/svc/v1/admin/jobs', { preHandler: [requireAdmin] }, async (request, reply) => {
@@ -569,6 +594,7 @@ export async function buildApp(): Promise<FastifyInstance> {
       active: z.number().int().nonnegative().default(4000),
       seed: z.number().int().default(2026),
       activeWindowDays: z.number().positive().default(config.ACTIVE_WINDOW_DAYS),
+      flush: z.boolean().default(false),
     }).refine((value) => value.active <= value.total, 'active cannot exceed total').safeParse(request.body ?? {})
     if (!body.success) return reply.code(400).send({ error: body.error.flatten() })
     return reply.code(202).send({ jobId: await enqueueOpsJob('onboard_users', body.data, request) })

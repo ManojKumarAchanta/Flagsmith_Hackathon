@@ -1,4 +1,5 @@
 import type { ExperimentConfig } from '@/types/experiment'
+import { DEFAULT_THEME_ID } from '@/config/theme.config'
 
 export const defaultExperimentConfig: ExperimentConfig = {
   activeWindowDays: 15,
@@ -8,4 +9,5 @@ export const defaultExperimentConfig: ExperimentConfig = {
   tileHoverDelayMs: 300,
   railTileLimit: 20,
   comingSoonCheck: true,
+  theme: DEFAULT_THEME_ID,
 }

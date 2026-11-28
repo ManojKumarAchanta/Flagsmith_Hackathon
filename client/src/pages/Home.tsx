@@ -24,12 +24,13 @@ export function Home() {
   const popupEnabled = useAppSelector((state) => state.experiment.config.genrePopup.enabled)
   const rails = useRails()
   const [serverRails, setServerRails] = useState<HomeRail[] | null>(null)
-  const localFeaturedItem = items
-    .filter((item) => item.region === userRegion)
-    .sort((a, b) => b.popularity - a.popularity)[0] ?? items[0]
-  const featuredItem = serverRails
-    ? serverRails[0]?.items[0] ?? localFeaturedItem
-    : localFeaturedItem
+  const localFeaturedItems = items
+    .filter((item) => item.region === userRegion && item.backdropUrl)
+    .sort((a, b) => b.popularity - a.popularity)
+    .slice(0, 5)
+  const featuredItems = serverRails?.[0]?.items.filter((item) => item.backdropUrl).slice(0, 5) ?? []
+  const heroSlides = featuredItems.length ? featuredItems : (localFeaturedItems.length ? localFeaturedItems : items.slice(0, 5))
+  const featuredItem = heroSlides[0]
   const [popupOpen, setPopupOpen] = useState(!popupShown && popupEnabled)
   useEngagementTimer()
 
@@ -43,7 +44,7 @@ export function Home() {
       console.warn('Using local catalogue because the home API is unavailable.', error)
       setServerRails(null)
     })
-  }, [dispatch])
+  }, [dispatch, userRegion])
   useEffect(() => {
     dispatch(trackEvent({ eventType: 'session_start' }))
     dispatch(trackEvent({ eventType: 'page_view', metadata: { page: 'home' } }))
@@ -76,11 +77,17 @@ export function Home() {
   return (
     <div className="min-h-screen bg-background text-text">
       <Navbar />
-      {featuredItem && <HeroBanner item={featuredItem} onOpen={() => {
-        dispatch(openDetail(featuredItem))
-        dispatch(trackEvent({ eventType: 'detail_open', itemKey: featuredItem.id, mediaType: featuredItem.mediaType, genreIds: featuredItem.genreIds }))
-      }} />}
-      <main className="relative z-10 -mt-4 space-y-8 px-4 pb-12 md:px-8">
+      {featuredItem && (
+        <HeroBanner
+          item={featuredItem}
+          items={heroSlides}
+          onOpen={(selected) => {
+            dispatch(openDetail(selected))
+            dispatch(trackEvent({ eventType: 'detail_open', itemKey: selected.id, mediaType: selected.mediaType, genreIds: selected.genreIds }))
+          }}
+        />
+      )}
+      <main className="relative z-10 -mt-8 space-y-8 px-4 pb-12 md:-mt-12 md:px-8">
         {renderRails.map(({ rail, position, items: railItems }) => (
           <Rail key={rail.id} rail={rail} position={position} items={railItems} />
         ))}

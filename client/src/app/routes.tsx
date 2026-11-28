@@ -13,7 +13,8 @@ export function AppRoutes() {
     { path: '/login', element: <Login /> },
     { path: '/', element: authenticated ? <Home /> : <Navigate to="/login" replace /> },
     { path: '/search', element: authenticated ? <Search /> : <Navigate to="/login" replace /> },
-    { path: '/analytics', element: authenticated ? <Analytics /> : <Navigate to="/login" replace /> },
+    { path: '/analytics', element: <Analytics /> },
+    { path: '/admin', element: <AdminUsers /> },
     { path: '/admin/users', element: <AdminUsers /> },
     { path: '*', element: <NotFound /> },
   ])
