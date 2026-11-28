@@ -1,0 +1,116 @@
+name: CD - Backend API & Migrations
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_migrations:
+        description: Invoke migrate Lambda after deploying backend packages
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      run_migrations:
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: cd-backend
+  cancel-in-progress: false
+
+jobs:
+  deploy-backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate required AWS credentials and state bucket
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
+        run: |
+          missing=0
+          [ -z "$AWS_ACCESS_KEY_ID" ] && echo "::error::AWS_ACCESS_KEY_ID is missing." && missing=1
+          [ -z "$AWS_SECRET_ACCESS_KEY" ] && echo "::error::AWS_SECRET_ACCESS_KEY is missing." && missing=1
+          [ -z "$TF_STATE_BUCKET" ] && echo "::error::TF_STATE_BUCKET is missing." && missing=1
+          exit "$missing"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ secrets.AWS_REGION || 'ap-southeast-2' }}
+
+      - name: Read infrastructure outputs
+        id: tf
+        working-directory: infra/terraform
+        run: |
+          terraform init \
+            -backend-config="bucket=${{ secrets.TF_STATE_BUCKET }}" \
+            -backend-config="key=stage/${{ github.repository }}/terraform.tfstate" \
+            -backend-config="region=${{ secrets.AWS_REGION || 'ap-southeast-2' }}" \
+            -backend-config="encrypt=true" \
+            -backend-config="use_lockfile=true"
+          echo "api_function=$(terraform output -raw api_function_name)" >> "$GITHUB_OUTPUT"
+          echo "migrate_function=$(terraform output -raw migration_function_name)" >> "$GITHUB_OUTPUT"
+
+      - name: Install and build backend packages (API + Migrate)
+        working-directory: server
+        run: |
+          npm ci
+          npm run build:api
+          npm run build:migrate
+          (cd dist/api-package && zip -qr ../api-package.zip .)
+          (cd dist/migrate-package && zip -qr ../migrate-package.zip .)
+
+      - name: Deploy API Lambda package
+        run: |
+          aws lambda update-function-code \
+            --function-name "${{ steps.tf.outputs.api_function }}" \
+            --zip-file fileb://server/dist/api-package.zip
+          aws lambda wait function-updated \
+            --function-name "${{ steps.tf.outputs.api_function }}"
+
+      - name: Deploy Migrate Lambda package
+        run: |
+          aws lambda update-function-code \
+            --function-name "${{ steps.tf.outputs.migrate_function }}" \
+            --zip-file fileb://server/dist/migrate-package.zip
+          aws lambda wait function-updated \
+            --function-name "${{ steps.tf.outputs.migrate_function }}"
+
+      - name: Run database migrations
+        if: ${{ inputs.run_migrations }}
+        run: |
+          aws lambda invoke \
+            --function-name "${{ steps.tf.outputs.migrate_function }}" \
+            --cli-binary-format raw-in-base64-out \
+            --payload '{}' \
+            --query FunctionError \
+            --output text \
+            /tmp/migration-result.json > /tmp/migration-error.txt
+          cat /tmp/migration-result.json
+          if [ "$(cat /tmp/migration-error.txt)" != "None" ]; then
+            exit 1
+          fi
+
+      - name: Summary
+        run: |
+          echo "### Backend Deployed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- API Lambda: \`${{ steps.tf.outputs.api_function }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Migrate Lambda: \`${{ steps.tf.outputs.migrate_function }}\`" >> "$GITHUB_STEP_SUMMARY"

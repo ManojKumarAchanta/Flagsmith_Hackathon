@@ -1,0 +1,165 @@
+name: CD - Seed Users & Ops
+
+on:
+  workflow_dispatch:
+    inputs:
+      deploy_package:
+        description: Build and deploy the ops Lambda package before running tasks
+        type: boolean
+        default: true
+      seed_catalogue:
+        description: Seed the drama catalogue
+        type: boolean
+        default: true
+      onboard_users:
+        description: Seed synthetic demo users
+        type: boolean
+        default: true
+      total_users:
+        description: Total synthetic users to onboard
+        type: string
+        default: '6000'
+      active_users:
+        description: Active synthetic users to onboard
+        type: string
+        default: '4000'
+      seed:
+        description: Deterministic PRNG seed
+        type: string
+        default: '2026'
+      run_rollout:
+        description: Assign experiment cohorts (treatment/control/outside)
+        type: boolean
+        default: true
+      treatment_pct:
+        description: Treatment cohort percentage
+        type: string
+        default: '10'
+      control_pct:
+        description: Control cohort percentage
+        type: string
+        default: '10'
+      recompute_scores:
+        description: Recompute personalized scores and refresh analytics
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      deploy_package:
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: cd-seed-users
+  cancel-in-progress: false
+
+jobs:
+  deploy-and-seed:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate required AWS credentials and state bucket
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
+        run: |
+          missing=0
+          [ -z "$AWS_ACCESS_KEY_ID" ] && echo "::error::AWS_ACCESS_KEY_ID is missing." && missing=1
+          [ -z "$AWS_SECRET_ACCESS_KEY" ] && echo "::error::AWS_SECRET_ACCESS_KEY is missing." && missing=1
+          [ -z "$TF_STATE_BUCKET" ] && echo "::error::TF_STATE_BUCKET is missing." && missing=1
+          exit "$missing"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ secrets.AWS_REGION || 'ap-southeast-2' }}
+
+      - name: Read infrastructure outputs
+        id: tf
+        working-directory: infra/terraform
+        run: |
+          terraform init \
+            -backend-config="bucket=${{ secrets.TF_STATE_BUCKET }}" \
+            -backend-config="key=stage/${{ github.repository }}/terraform.tfstate" \
+            -backend-config="region=${{ secrets.AWS_REGION || 'ap-southeast-2' }}" \
+            -backend-config="encrypt=true" \
+            -backend-config="use_lockfile=true"
+          echo "ops_function=$(terraform output -raw ops_function_name)" >> "$GITHUB_OUTPUT"
+
+      - name: Build and deploy Ops / Seed-Users Lambda package
+        if: ${{ inputs.deploy_package }}
+        run: |
+          cd server
+          npm ci
+          npm run build:ops
+          (cd dist/ops-package && zip -qr ../ops-package.zip .)
+          aws lambda update-function-code \
+            --function-name "${{ steps.tf.outputs.ops_function }}" \
+            --zip-file fileb://dist/ops-package.zip
+          aws lambda wait function-updated \
+            --function-name "${{ steps.tf.outputs.ops_function }}"
+
+      - name: Run seed and rollout operations
+        run: |
+          FUNCTION_NAME="${{ steps.tf.outputs.ops_function }}"
+          invoke_ops() {
+            TASK="$1"
+            JOB_ID="$2"
+            PAYLOAD="$3"
+            REQUEST="{\"jobId\":\"${JOB_ID}\",\"task\":\"${TASK}\",\"payload\":${PAYLOAD}}"
+            ERROR="$(aws lambda invoke \
+              --function-name "$FUNCTION_NAME" \
+              --cli-binary-format raw-in-base64-out \
+              --invocation-type RequestResponse \
+              --payload "$REQUEST" \
+              --cli-read-timeout 900 \
+              --query FunctionError \
+              --output text \
+              "/tmp/${TASK}.json")"
+            cat "/tmp/${TASK}.json"
+            if [ "$ERROR" != "None" ]; then
+              return 1
+            fi
+          }
+
+          if [ "${{ inputs.seed_catalogue != false }}" = "true" ]; then
+            invoke_ops seed_catalogue 00000000-0000-4000-8000-000000000101 '{}'
+          fi
+
+          if [ "${{ inputs.onboard_users != false }}" = "true" ]; then
+            ONBOARD_PAYLOAD="{\"total\":${{ inputs.total_users || '6000' }},\"active\":${{ inputs.active_users || '4000' }},\"seed\":${{ inputs.seed || '2026' }}}"
+            invoke_ops onboard_users 00000000-0000-4000-8000-000000000102 "$ONBOARD_PAYLOAD"
+          fi
+
+          if [ "${{ inputs.run_rollout != false }}" = "true" ]; then
+            ROLLOUT_PAYLOAD="{\"base\":\"total\",\"treatmentPct\":${{ inputs.treatment_pct || '10' }},\"controlPct\":${{ inputs.control_pct || '10' }}}"
+            invoke_ops rollout 00000000-0000-4000-8000-000000000103 "$ROLLOUT_PAYLOAD"
+          fi
+
+          if [ "${{ inputs.recompute_scores != false }}" = "true" ]; then
+            invoke_ops recompute_scores 00000000-0000-4000-8000-000000000104 '{}'
+            invoke_ops refresh_analytics 00000000-0000-4000-8000-000000000105 '{}'
+          fi
+
+      - name: Summary
+        run: |
+          echo "### Seed Users & Ops Completed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Ops Lambda: \`${{ steps.tf.outputs.ops_function }}\`" >> "$GITHUB_STEP_SUMMARY"

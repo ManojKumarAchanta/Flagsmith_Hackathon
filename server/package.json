@@ -8,7 +8,10 @@
   },
   "scripts": {
     "dev": "node --env-file=.env --import tsx --watch src/server.ts",
-    "build": "node scripts/build.mjs",
+    "build": "node scripts/build.mjs all",
+    "build:api": "node scripts/build.mjs api",
+    "build:ops": "node scripts/build.mjs ops",
+    "build:migrate": "node scripts/build.mjs migrate",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "migrate:up": "node --env-file=.env node_modules/node-pg-migrate/bin/node-pg-migrate.js up",

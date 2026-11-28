@@ -1,0 +1,114 @@
+name: CD - Self-Hosted Flagsmith EC2
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: cd-flagsmith
+  cancel-in-progress: false
+
+jobs:
+  deploy-flagsmith:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate required AWS credentials and state bucket
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
+        run: |
+          missing=0
+          [ -z "$AWS_ACCESS_KEY_ID" ] && echo "::error::AWS_ACCESS_KEY_ID is missing." && missing=1
+          [ -z "$AWS_SECRET_ACCESS_KEY" ] && echo "::error::AWS_SECRET_ACCESS_KEY is missing." && missing=1
+          [ -z "$TF_STATE_BUCKET" ] && echo "::error::TF_STATE_BUCKET is missing." && missing=1
+          exit "$missing"
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ secrets.AWS_REGION || 'ap-southeast-2' }}
+
+      - name: Read infrastructure outputs
+        id: tf
+        working-directory: infra/terraform
+        run: |
+          terraform init \
+            -backend-config="bucket=${{ secrets.TF_STATE_BUCKET }}" \
+            -backend-config="key=stage/${{ github.repository }}/terraform.tfstate" \
+            -backend-config="region=${{ secrets.AWS_REGION || 'ap-southeast-2' }}" \
+            -backend-config="encrypt=true" \
+            -backend-config="use_lockfile=true"
+          echo "instance_id=$(terraform output -raw flagsmith_instance_id)" >> "$GITHUB_OUTPUT"
+          echo "bucket=$(terraform output -raw frontend_bucket)" >> "$GITHUB_OUTPUT"
+          echo "parameter=$(terraform output -raw flagsmith_env_parameter)" >> "$GITHUB_OUTPUT"
+          echo "flagsmith_url=$(terraform output -raw flagsmith_cloudfront_url)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Flagsmith deployment files to S3
+        run: |
+          aws s3 cp deploy/flagsmith/docker-compose.yml "s3://${{ steps.tf.outputs.bucket }}/deploy/flagsmith/docker-compose.yml"
+          aws s3 cp deploy/flagsmith/configure-nginx.sh "s3://${{ steps.tf.outputs.bucket }}/deploy/flagsmith/configure-nginx.sh"
+          aws s3 cp deploy/flagsmith/refresh.sh "s3://${{ steps.tf.outputs.bucket }}/deploy/flagsmith/refresh.sh"
+
+      - name: Refresh Flagsmith containers on EC2 via SSM
+        run: |
+          INSTANCE_ID="${{ steps.tf.outputs.instance_id }}"
+          BUCKET="${{ steps.tf.outputs.bucket }}"
+          PARAMETER="${{ steps.tf.outputs.parameter }}"
+          AWS_REGION="${{ secrets.AWS_REGION || 'ap-southeast-2' }}"
+
+          for attempt in $(seq 1 60); do
+            PING_STATUS="$(aws ssm describe-instance-information \
+              --filters "Key=InstanceIds,Values=${INSTANCE_ID}" \
+              --query 'InstanceInformationList[0].PingStatus' \
+              --output text)"
+            if [ "$PING_STATUS" = "Online" ]; then break; fi
+            sleep 10
+          done
+          if [ "$PING_STATUS" != "Online" ]; then
+            echo "Flagsmith instance did not become available in Systems Manager"
+            exit 1
+          fi
+
+          REMOTE_COMMAND="if [ ! -f /opt/flagsmith/bootstrap-complete ] && cloud-init status --long 2>/dev/null | grep -q '^status: error'; then echo Previous_bootstrap_failed_retrying; bash /var/lib/cloud/instance/scripts/part-001 || exit 1; fi; for i in \$(seq 1 60); do test -f /opt/flagsmith/bootstrap-complete && break; if cloud-init status --long 2>/dev/null | grep -q '^status: error'; then echo Flagsmith_bootstrap_failed; cloud-init status --long || true; tail -n 80 /var/log/cloud-init-output.log || true; exit 1; fi; sleep 10; done; if [ ! -f /opt/flagsmith/bootstrap-complete ]; then echo Timed_out_waiting_for_Flagsmith_bootstrap; cloud-init status --long || true; tail -n 80 /var/log/cloud-init-output.log || true; exit 1; fi; aws s3 cp s3://${BUCKET}/deploy/flagsmith/refresh.sh /opt/flagsmith/refresh.sh --region ${AWS_REGION} && chmod 0750 /opt/flagsmith/refresh.sh && /opt/flagsmith/refresh.sh ${PARAMETER} ${BUCKET} ${AWS_REGION}"
+          PARAMETERS="$(jq -cn --arg command "$REMOTE_COMMAND" '{commands: [$command]}')"
+          COMMAND_ID="$(aws ssm send-command \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name AWS-RunShellScript \
+            --parameters "$PARAMETERS" \
+            --query Command.CommandId \
+            --output text)"
+
+          STATUS="Pending"
+          for attempt in $(seq 1 120); do
+            if STATUS="$(aws ssm get-command-invocation \
+              --command-id "$COMMAND_ID" \
+              --instance-id "$INSTANCE_ID" \
+              --query Status \
+              --output text 2>/dev/null)"; then
+              if [ "$STATUS" = "Success" ]; then break; fi
+              if [ "$STATUS" = "Failed" ] || [ "$STATUS" = "TimedOut" ] || [ "$STATUS" = "Cancelled" ]; then break; fi
+            fi
+            sleep 10
+          done
+          if [ "$STATUS" != "Success" ]; then
+            aws ssm get-command-invocation --command-id "$COMMAND_ID" --instance-id "$INSTANCE_ID"
+            exit 1
+          fi
+
+      - name: Summary
+        run: |
+          echo "### Flagsmith EC2 Deployed" >> "$GITHUB_STEP_SUMMARY"
+          echo "Flagsmith URL: ${{ steps.tf.outputs.flagsmith_url }}" >> "$GITHUB_STEP_SUMMARY"

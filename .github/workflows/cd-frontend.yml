@@ -1,0 +1,99 @@
+name: CD - Frontend
+
+on:
+  workflow_dispatch:
+    inputs:
+      invalidate_cloudfront:
+        description: Invalidate CloudFront cache after S3 sync
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      invalidate_cloudfront:
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: cd-frontend
+  cancel-in-progress: false
+
+jobs:
+  deploy-frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate required AWS credentials and state bucket
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
+        run: |
+          missing=0
+          [ -z "$AWS_ACCESS_KEY_ID" ] && echo "::error::AWS_ACCESS_KEY_ID is missing." && missing=1
+          [ -z "$AWS_SECRET_ACCESS_KEY" ] && echo "::error::AWS_SECRET_ACCESS_KEY is missing." && missing=1
+          [ -z "$TF_STATE_BUCKET" ] && echo "::error::TF_STATE_BUCKET is missing." && missing=1
+          exit "$missing"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ secrets.AWS_REGION || 'ap-southeast-2' }}
+
+      - name: Read infrastructure outputs
+        id: tf
+        working-directory: infra/terraform
+        run: |
+          terraform init \
+            -backend-config="bucket=${{ secrets.TF_STATE_BUCKET }}" \
+            -backend-config="key=stage/${{ github.repository }}/terraform.tfstate" \
+            -backend-config="region=${{ secrets.AWS_REGION || 'ap-southeast-2' }}" \
+            -backend-config="encrypt=true" \
+            -backend-config="use_lockfile=true"
+          echo "frontend_bucket=$(terraform output -raw frontend_bucket)" >> "$GITHUB_OUTPUT"
+          echo "distribution_id=$(terraform output -raw app_cloudfront_distribution_id)" >> "$GITHUB_OUTPUT"
+          echo "app_url=$(terraform output -raw app_cloudfront_url)" >> "$GITHUB_OUTPUT"
+          flagsmith_url="$(terraform output -raw flagsmith_cloudfront_url)"
+          echo "flagsmith_api_url=${flagsmith_url}/api/v1/" >> "$GITHUB_OUTPUT"
+
+      - name: Install and build frontend package
+        working-directory: client
+        env:
+          VITE_API_BASE_URL: /svc/v1
+          VITE_FLAGSMITH_API_URL: ${{ steps.tf.outputs.flagsmith_api_url }}
+          VITE_FLAGSMITH_ENVIRONMENT_ID: ${{ secrets.FLAGSMITH_ENVIRONMENT_ID }}
+        run: |
+          npm ci
+          npm run build
+
+      - name: Publish frontend package to S3
+        run: |
+          aws s3 sync client/dist "s3://${{ steps.tf.outputs.frontend_bucket }}" --delete --exclude "deploy/*"
+
+      - name: Invalidate CloudFront cache
+        if: ${{ inputs.invalidate_cloudfront }}
+        run: |
+          aws cloudfront create-invalidation \
+            --distribution-id "${{ steps.tf.outputs.distribution_id }}" \
+            --paths '/*'
+
+      - name: Summary
+        run: |
+          echo "### Frontend Deployed" >> "$GITHUB_STEP_SUMMARY"
+          echo "App URL: ${{ steps.tf.outputs.app_url }}" >> "$GITHUB_STEP_SUMMARY"

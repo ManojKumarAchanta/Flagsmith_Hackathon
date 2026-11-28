@@ -26,6 +26,10 @@ output "frontend_bucket" {
   value = aws_s3_bucket.frontend.id
 }
 
+output "api_function_name" {
+  value = aws_lambda_function.api.function_name
+}
+
 output "migration_function_name" {
   value = aws_lambda_function.migrate.function_name
 }
