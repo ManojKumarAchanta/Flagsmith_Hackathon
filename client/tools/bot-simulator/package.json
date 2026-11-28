@@ -1,0 +1,14 @@
+{
+  "name": "stage-bot-simulator",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "simulate": "tsx index.ts"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "tsx": "^4.20.0",
+    "typescript": "~5.8.0",
+    "@types/node": "^22.0.0"
+  }
+}

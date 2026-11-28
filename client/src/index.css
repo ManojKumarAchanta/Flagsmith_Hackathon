@@ -1,0 +1,9 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html { background: #141414; }
+body { margin: 0; min-width: 320px; min-height: 100vh; background: #141414; }
+* { box-sizing: border-box; }
+.scrollbar-hide::-webkit-scrollbar { display: none; }
+.scrollbar-hide { scrollbar-width: none; }

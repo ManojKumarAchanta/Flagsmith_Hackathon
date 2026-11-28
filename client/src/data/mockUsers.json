@@ -1,0 +1,10 @@
+[
+  { "id": "user-in-1", "name": "Aarav", "country": "India", "region": "IN", "lastLogin": "2026-11-25T08:00:00.000Z" },
+  { "id": "user-us-1", "name": "Emma", "country": "United States", "region": "US", "lastLogin": "2026-11-27T08:00:00.000Z" },
+  { "id": "user-kr-1", "name": "Jiwoo", "country": "South Korea", "region": "KR", "lastLogin": "2026-11-26T08:00:00.000Z" },
+  { "id": "user-jp-1", "name": "Haruto", "country": "Japan", "region": "JP", "lastLogin": "2026-11-24T08:00:00.000Z" },
+  { "id": "user-fr-1", "name": "Camille", "country": "France", "region": "FR", "lastLogin": "2026-11-23T08:00:00.000Z" },
+  { "id": "user-es-1", "name": "Lucia", "country": "Spain", "region": "ES", "lastLogin": "2026-11-22T08:00:00.000Z" },
+  { "id": "user-br-1", "name": "Helena", "country": "Brazil", "region": "BR", "lastLogin": "2026-11-21T08:00:00.000Z" },
+  { "id": "user-mx-1", "name": "Sofia", "country": "Mexico", "region": "MX", "lastLogin": "2026-11-20T08:00:00.000Z" }
+]
