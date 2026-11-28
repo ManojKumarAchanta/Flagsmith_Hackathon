@@ -9,7 +9,7 @@ resource "aws_iam_role" "scheduler" {
       Condition = {
         StringEquals = { "aws:SourceAccount" = data.aws_caller_identity.current.account_id },
         ArnLike = {
-          "aws:SourceArn" = "arn:${data.aws_partition.current.partition}:scheduler:${var.aws_region}:${data.aws_caller_identity.current.account_id}:schedule/default/${local.name}-*"
+          "aws:SourceArn" = "arn:${data.aws_partition.current.partition}:scheduler:${var.aws_region}:${data.aws_caller_identity.current.account_id}:schedule-group/default"
         }
       }
     }]
@@ -27,6 +27,7 @@ resource "aws_scheduler_schedule" "recompute" {
   name                         = "${local.name}-recompute-scores"
   schedule_expression          = "rate(15 minutes)"
   schedule_expression_timezone = "UTC"
+  depends_on                   = [aws_iam_role_policy.scheduler]
   flexible_time_window {
     mode = "OFF"
   }
@@ -40,6 +41,7 @@ resource "aws_scheduler_schedule" "active_users" {
   name                         = "${local.name}-active-users"
   schedule_expression          = "rate(1 day)"
   schedule_expression_timezone = "UTC"
+  depends_on                   = [aws_iam_role_policy.scheduler]
   flexible_time_window {
     mode = "OFF"
   }
@@ -53,6 +55,7 @@ resource "aws_scheduler_schedule" "analytics" {
   name                         = "${local.name}-analytics-refresh"
   schedule_expression          = "rate(1 hour)"
   schedule_expression_timezone = "UTC"
+  depends_on                   = [aws_iam_role_policy.scheduler]
   flexible_time_window {
     mode = "OFF"
   }
