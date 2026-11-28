@@ -48,6 +48,7 @@ jobs:
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: 1.10.5
+          terraform_wrapper: false
 
       - uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -66,8 +67,13 @@ jobs:
             -backend-config="region=${{ secrets.AWS_REGION || 'ap-southeast-2' }}" \
             -backend-config="encrypt=true" \
             -backend-config="use_lockfile=true"
-          echo "api_function=$(terraform output -raw api_function_name)" >> "$GITHUB_OUTPUT"
-          echo "migrate_function=$(terraform output -raw migration_function_name)" >> "$GITHUB_OUTPUT"
+          migrate_function="$(terraform output -raw migration_function_name)"
+          api_function="$(terraform output -raw api_function_name 2>/dev/null || true)"
+          if [ -z "$api_function" ]; then
+            api_function="${migrate_function%-migrate}-api"
+          fi
+          echo "api_function=${api_function}" >> "$GITHUB_OUTPUT"
+          echo "migrate_function=${migrate_function}" >> "$GITHUB_OUTPUT"
 
       - name: Install and build backend packages (API + Migrate)
         working-directory: server
