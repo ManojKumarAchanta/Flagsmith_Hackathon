@@ -58,6 +58,7 @@ export const handler: Handler<unknown, MigrationResult> = async () => {
 
       await connection.query('BEGIN')
       try {
+        await connection.query("SET LOCAL statement_timeout = '300000'")
         await connection.query(migration.sql)
         await connection.query(
           `INSERT INTO ${MIGRATIONS_TABLE}(version) VALUES ($1)`,

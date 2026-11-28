@@ -100,11 +100,12 @@ export async function rollout(
       [controlIds, 'control'],
       [outsideIds, 'outside'],
     ] as const) {
-      if (ids.length) {
+      for (let index = 0; index < ids.length; index += ROLLOUT_DEFAULTS.UPDATE_BATCH_SIZE) {
+        const batch = ids.slice(index, index + ROLLOUT_DEFAULTS.UPDATE_BATCH_SIZE)
         await trx
           .updateTable('users')
           .set({ segment, segment_assigned_at: new Date() })
-          .where('id', 'in', ids)
+          .where('id', 'in', batch)
           .execute()
       }
     }

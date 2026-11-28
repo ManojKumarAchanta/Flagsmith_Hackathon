@@ -23,14 +23,14 @@ export const USER_COUNTRIES: readonly CountryLocale[] = [
 
 export const DEVICE_TYPES = ['mobile', 'tablet', 'desktop'] as const
 
-export const CATALOGUE_SEED_BATCH_SIZE = 100
+export const CATALOGUE_SEED_BATCH_SIZE = 500
 
 export const ONBOARD_DEFAULTS = {
   TOTAL_USERS: 6000,
   ACTIVE_USERS: 4000,
   SEED: 2026,
   INACTIVE_MAX_DAYS: 365,
-  BATCH_SIZE: 250,
+  BATCH_SIZE: 500,
 } as const
 
 export const ROLLOUT_DEFAULTS = {
@@ -38,7 +38,10 @@ export const ROLLOUT_DEFAULTS = {
   TREATMENT_PCT: 10,
   CONTROL_PCT: 10,
   AUDIT_ACTOR: 'ops-rollout',
+  UPDATE_BATCH_SIZE: 500,
 } as const
+
+export const SCORING_BATCH_SIZE = 25
 
 export const FLAGSMITH_SYNC_CONFIG = {
   MAX_CONCURRENCY: 20,
