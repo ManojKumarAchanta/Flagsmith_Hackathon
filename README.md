@@ -6,7 +6,7 @@ Stage is a streaming-catalogue demo with country-aware home rails, server-manage
 
 - `client/`: React/Vite frontend.
 - `server/`: Fastify API, PostgreSQL migrations, background operations, metrics, and Flagsmith integration.
-- `infra/terraform/`: Terraform root for networking, database, compute, edge delivery, schedules, and GitHub OIDC.
+- `infra/terraform/`: Terraform root for networking, database, compute, edge delivery, schedules, and IAM.
 - `deploy/flagsmith/`: Flagsmith container configuration and EC2 bootstrap scripts.
 - `.github/workflows/`: continuous integration and manual deployment.
 
@@ -155,7 +155,7 @@ flagsmith_django_secret    = "YOUR_FLAGSMITH_DJANGO_SECRET"
 flagsmith_warehouse_secret = "YOUR_FLAGSMITH_WAREHOUSE_SECRET"
 ```
 
-### 3. Bootstrap AWS infrastructure and GitHub OIDC
+### 3. Bootstrap AWS infrastructure
 
 Build the Lambda bundles, then initialize and apply Terraform from the repository root:
 
@@ -170,10 +170,9 @@ terraform init \
   -backend-config="use_lockfile=true"
 terraform plan
 terraform apply
-terraform output -raw github_actions_role_arn
 ```
 
-This initial apply uses your AWS CLI credentials and creates the GitHub OIDC provider and deployment role. It also creates the CloudFront distributions. The deployment workflow then sets the Flagsmith hostname to its AWS-assigned CloudFront URL automatically.
+This initial apply uses your local AWS CLI credentials and creates the infrastructure. It also creates the CloudFront distributions. The deployment workflow then sets the Flagsmith hostname to its AWS-assigned CloudFront URL automatically. The AWS identity used here must have permission to create and manage all resources in the Terraform configuration.
 
 ### 4. Add GitHub Actions variables and secrets
 
@@ -181,10 +180,11 @@ In GitHub, open **Repository → Settings → Secrets and variables → Actions*
 
 | Name | Store as | Value/source |
 |---|---|---|
-| `AWS_ROLE_ARN` | Variable | Output from `terraform output -raw github_actions_role_arn`. |
 | `AWS_REGION` | Variable | The region used for Terraform and the state bucket; `us-east-1` if using the default. |
 | `TF_STATE_BUCKET` | Variable | Name of the pre-created private Terraform state bucket. |
 | `BILLING_EMAIL` | Variable | Your email address for the budget alert. |
+| `AWS_ACCESS_KEY_ID` | Secret | Access key ID for a dedicated AWS deployment IAM user. |
+| `AWS_SECRET_ACCESS_KEY` | Secret | Secret access key generated with that IAM user’s access key. |
 | `DB_PASSWORD` | Secret | Same value as `db_password` in the local Terraform tfvars file. |
 | `JWT_SECRET` | Secret | Same value as `jwt_secret` in the local Terraform tfvars file. |
 | `ADMIN_KEY` | Secret | Same value as `admin_key` in the local Terraform tfvars file. |
@@ -192,9 +192,9 @@ In GitHub, open **Repository → Settings → Secrets and variables → Actions*
 | `FLAGSMITH_DJANGO_SECRET` | Secret | Same value as `flagsmith_django_secret` in the local Terraform tfvars file. |
 | `FLAGSMITH_WAREHOUSE_SECRET` | Secret | Same value as `flagsmith_warehouse_secret` in the local Terraform tfvars file. |
 
-`github_repository` and `github_branch` are supplied by the workflow/default configuration. **Do not add** `APP_ORIGIN_DOMAIN`, `FLAGSMITH_DOMAIN`, or `CLOUDFRONT_CERTIFICATE_ARN`; the deployment uses AWS-assigned CloudFront URLs.
+Create a dedicated deployment IAM user in the AWS IAM console, then create an access key for it under **Security credentials → Access keys**. Have an AWS administrator grant it your organization-approved permissions for every Terraform resource and deployment step. Add the access key ID and secret access key to the GitHub repository secrets above; AWS shows the secret key only once. If using temporary AWS credentials, also add `AWS_SESSION_TOKEN` as a repository secret. Do not use root credentials or your personal production user. Access keys are long-lived credentials: rotate them if exposed and disable/delete them when no longer needed. **Switching from OIDC to access keys does not bypass missing IAM permissions or AWS Organizations SCP denies.**
 
-Do not create long-lived AWS access-key secrets for GitHub. The workflow uses GitHub OIDC and the `AWS_ROLE_ARN` variable to receive temporary AWS credentials.
+`github_repository` and `github_branch` are supplied by the Terraform/workflow configuration. **Do not add** `APP_ORIGIN_DOMAIN`, `FLAGSMITH_DOMAIN`, or `CLOUDFRONT_CERTIFICATE_ARN`; the deployment uses AWS-assigned CloudFront URLs.
 
 Optional settings are repository variables: `MONTHLY_BUDGET_USD` (defaults to `25`), `FLAGSMITH_PREVENT_SIGNUP`, `FLAGSMITH_ALLOW_REGISTRATION_WITHOUT_INVITE`, and `FLAGSMITH_ENVIRONMENT_ID`. The environment ID is a client-side value, not a secret; get it from the Flagsmith environment after first deployment. Add `FLAGSMITH_ENVIRONMENT_KEY` as a repository **secret** after retrieving the server-side key from that environment.
 
