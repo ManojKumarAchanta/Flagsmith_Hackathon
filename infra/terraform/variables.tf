@@ -119,11 +119,6 @@ variable "billing_email" {
   type = string
 }
 
-variable "lambda_reserved_concurrency" {
-  type    = number
-  default = 10
-}
-
 variable "db_backup_days" {
   type    = number
   default = 0

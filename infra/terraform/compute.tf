@@ -34,16 +34,15 @@ resource "aws_cloudwatch_log_group" "migrate" {
 }
 
 resource "aws_lambda_function" "api" {
-  function_name                  = "${local.name}-api"
-  role                           = aws_iam_role.lambda.arn
-  filename                       = data.archive_file.api.output_path
-  source_code_hash               = data.archive_file.api.output_base64sha256
-  handler                        = "lambda.handler"
-  runtime                        = "nodejs22.x"
-  architectures                  = ["arm64"]
-  memory_size                    = 512
-  timeout                        = 25
-  reserved_concurrent_executions = var.lambda_reserved_concurrency
+  function_name    = "${local.name}-api"
+  role             = aws_iam_role.lambda.arn
+  filename         = data.archive_file.api.output_path
+  source_code_hash = data.archive_file.api.output_base64sha256
+  handler          = "lambda.handler"
+  runtime          = "nodejs22.x"
+  architectures    = ["arm64"]
+  memory_size      = 512
+  timeout          = 25
   vpc_config {
     subnet_ids         = aws_subnet.private[*].id
     security_group_ids = [aws_security_group.lambda.id]
@@ -69,16 +68,15 @@ resource "aws_lambda_function" "api" {
 }
 
 resource "aws_lambda_function" "ops" {
-  function_name                  = "${local.name}-ops"
-  role                           = aws_iam_role.lambda.arn
-  filename                       = data.archive_file.ops.output_path
-  source_code_hash               = data.archive_file.ops.output_base64sha256
-  handler                        = "ops-lambda.handler"
-  runtime                        = "nodejs22.x"
-  architectures                  = ["arm64"]
-  memory_size                    = 1024
-  timeout                        = 900
-  reserved_concurrent_executions = 2
+  function_name    = "${local.name}-ops"
+  role             = aws_iam_role.lambda.arn
+  filename         = data.archive_file.ops.output_path
+  source_code_hash = data.archive_file.ops.output_base64sha256
+  handler          = "ops-lambda.handler"
+  runtime          = "nodejs22.x"
+  architectures    = ["arm64"]
+  memory_size      = 1024
+  timeout          = 900
   vpc_config {
     subnet_ids         = aws_subnet.private[*].id
     security_group_ids = [aws_security_group.lambda.id]

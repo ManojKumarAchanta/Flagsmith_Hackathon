@@ -15,7 +15,6 @@ const schema = z.object({
   ACTIVE_WINDOW_DAYS: z.coerce.number().positive().default(15),
   METRICS_ENABLED_SEGMENTS: z.string().default('treatment,control'),
   EXPERIMENT_TARGET_MULTIPLE: z.coerce.number().positive().default(10),
-  LAMBDA_RESERVED_CONCURRENCY: z.coerce.number().int().positive().default(10),
   LAMBDA_OPS_FUNCTION: z.string().optional().default(''),
 }).refine((value) => value.NODE_ENV !== 'production' || value.ORIGIN_VERIFY_REQUIRED === 'true', {
   message: 'Origin verification cannot be disabled in production',
