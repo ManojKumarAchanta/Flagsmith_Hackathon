@@ -107,7 +107,7 @@ variable "flagsmith_allow_registration_without_invite" {
 
 variable "flagsmith_image_tag" {
   type    = string
-  default = "v2.295.2"
+  default = "2.295.2"
 }
 
 variable "monthly_budget_usd" {
