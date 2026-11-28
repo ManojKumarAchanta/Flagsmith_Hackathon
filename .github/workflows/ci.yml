@@ -62,7 +62,7 @@ jobs:
         working-directory: server
       - uses: hashicorp/setup-terraform@v3
         with:
-          terraform_version: 1.8.5
+          terraform_version: 1.10.5
       - run: terraform fmt -check -recursive
         working-directory: infra/terraform
       - run: terraform init -backend=false -input=false

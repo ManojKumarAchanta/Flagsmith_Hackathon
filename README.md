@@ -17,7 +17,7 @@ The API and frontend are built and deployed together. The frontend calls `/svc/v
 - Node.js 22 and npm
 - Docker with the Compose plugin
 - `curl` and `jq` for the local data-seeding commands
-- For AWS deployment: AWS CLI, Terraform 1.8.5, an AWS account, and a DNS-managed domain
+- For AWS deployment: AWS CLI, Terraform 1.10.5 or later, and an AWS account
 
 ## Run the full application locally
 
