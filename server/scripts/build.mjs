@@ -8,6 +8,9 @@ await build({
   target: 'node22',
   format: 'esm',
   packages: 'bundle',
+  banner: {
+    js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);",
+  },
   sourcemap: true,
   minify: true,
   metafile: true,
