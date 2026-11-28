@@ -2,7 +2,14 @@
 set -euo pipefail
 
 apt-get update
-DEBIAN_FRONTEND=noninteractive apt-get install -y awscli docker.io docker-compose-v2 nginx
+DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl docker.io docker-compose-v2 nginx unzip
+curl --fail --silent --show-error --location \
+  https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip \
+  --output /tmp/awscliv2.zip
+unzip -q /tmp/awscliv2.zip -d /tmp
+/tmp/aws/install --bin-dir /usr/local/bin --install-dir /usr/local/aws-cli
+rm -rf /tmp/aws /tmp/awscliv2.zip
+aws --version
 systemctl enable --now docker
 
 if ! swapon --show | grep -q /swapfile; then
