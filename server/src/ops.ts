@@ -292,7 +292,7 @@ async function recomputeScores() {
     )
     INSERT INTO user_item_scores(user_id,item_key,score)
     SELECT u.id,ci.item_key,
-      (COALESCE(s.signal_score,0) / (1 + COALESCE(s.click_count,0) * ${settings.repeatClickPenalty}))
+      (COALESCE(s.signal_score,0) / (1 + COALESCE(s.click_count,0) * ${settings.repeatClickPenalty}::float8))
       + COALESCE(ga.score,0) * ${settings.genreWeight}
       + COALESCE(ca.score,0) * ${settings.countryWeight}
       + ln(1 + greatest(ci.popularity,0)) * ${settings.popularityWeight}
