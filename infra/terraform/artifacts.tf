@@ -13,28 +13,17 @@ locals {
   vpc_cidr        = "10.40.0.0/16"
   public_cidrs    = ["10.40.1.0/24", "10.40.2.0/24"]
   private_cidrs   = ["10.40.11.0/24", "10.40.12.0/24"]
-  api_entry       = "${path.module}/../../server/dist/lambda.js"
+  api_package     = "${path.module}/../../server/dist/api-package"
   ops_entry       = "${path.module}/../../server/dist/ops-lambda.js"
   migrate_entry   = "${path.module}/../../server/dist/migrate-lambda.js"
   rds_ca_bundle   = "${path.module}/../../server/rds-ca-bundle.pem"
-  module_manifest = "{\"type\":\"module\"}"
+  module_manifest = "{\"type\":\"commonjs\"}"
 }
 
 data "archive_file" "api" {
   type        = "zip"
   output_path = "${path.module}/../../server/dist/lambda.zip"
-  source {
-    content  = file(local.api_entry)
-    filename = "lambda.js"
-  }
-  source {
-    content  = local.module_manifest
-    filename = "package.json"
-  }
-  source {
-    content  = file(local.rds_ca_bundle)
-    filename = "rds-ca-bundle.pem"
-  }
+  source_dir  = local.api_package
 }
 
 data "archive_file" "ops" {

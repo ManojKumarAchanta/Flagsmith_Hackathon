@@ -71,7 +71,7 @@ export async function buildApp(): Promise<FastifyInstance> {
       level: config.NODE_ENV === 'production' ? 'info' : 'warn',
       redact: ['req.headers.authorization', 'req.headers.x-admin-key', 'req.headers.x-origin-verify'],
     },
-    disableRequestLogging: true,
+    logController: new Fastify.LogController({ disableRequestLogging: true }),
     genReqId: () => randomUUID(),
   })
   await app.register(helmet)
@@ -87,7 +87,12 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(swagger, {
     openapi: { info: { title: 'Stage API', version: '1.0.0' } },
   })
-  await app.register(swaggerUi, { routePrefix: '/svc/docs' })
+  await app.register(swaggerUi, {
+    routePrefix: '/svc/docs',
+    ...(process.env.LAMBDA_TASK_ROOT
+      ? { baseDir: `${process.env.LAMBDA_TASK_ROOT}/static` }
+      : {}),
+  })
 
   app.addHook('onRequest', async (request, reply) => {
     if (config.ORIGIN_VERIFY_REQUIRED === 'true'
