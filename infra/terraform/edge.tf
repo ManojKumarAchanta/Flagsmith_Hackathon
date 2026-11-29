@@ -1,6 +1,6 @@
 locals {
   flagsmith_base_host     = var.flagsmith_base_host != "" ? var.flagsmith_base_host : "localhost:8000"
-  flagsmith_allowed_hosts = var.flagsmith_base_host != "" ? "${var.flagsmith_base_host},localhost" : "*"
+  flagsmith_allowed_hosts = var.flagsmith_base_host != "" ? "${var.flagsmith_base_host},${aws_instance.flagsmith.private_ip},127.0.0.1,localhost" : "*"
 }
 
 resource "aws_s3_bucket" "frontend" {

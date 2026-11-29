@@ -20,7 +20,7 @@ services:
       ALLOW_REGISTRATION_WITHOUT_INVITE: ${ALLOW_REGISTRATION_WITHOUT_INVITE:-true}
       ACCESS_LOG_LOCATION: '-'
     ports:
-      - '127.0.0.1:8001:8000'
+      - '8001:8000'
     mem_limit: 1152m
     healthcheck:
       test:
