@@ -8,7 +8,7 @@ const client = config.FLAGSMITH_ENVIRONMENT_KEY
       apiUrl: config.FLAGSMITH_API_URL,
       retries: 2,
       requestTimeoutSeconds: 3,
-      enableAnalytics: false,
+      enableAnalytics: true,
     })
   : null
 
