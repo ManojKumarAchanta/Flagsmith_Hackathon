@@ -57,7 +57,7 @@ export function Home() {
     dispatch(trackEvent({ eventType: 'detail_close', itemKey: detail?.id }))
     dispatch(closeDetailAction())
   }
-  const renderRails: Array<{ rail: RailDefinition; position: number; items?: HomeRail['items'] }> = serverRails
+  const rawRails: Array<{ rail: RailDefinition; position: number; items?: HomeRail['items'] }> = serverRails
     ? serverRails.map((entry) => {
       const configured = railsConfig.find((rail) => rail.id === entry.railId)
       const rail: RailDefinition = configured
@@ -73,6 +73,28 @@ export function Home() {
       return { rail, position: entry.position, items: entry.items }
     })
     : rails.map((rail, position) => ({ rail, position }))
+
+  const seenIds = new Set<string>()
+  const seenTitles = new Set<string>()
+  const uniqueRails = rawRails.filter(({ rail }) => {
+    const normalizedTitle = rail.title.trim().toLowerCase()
+    if (seenIds.has(rail.id) || seenTitles.has(normalizedTitle)) return false
+    seenIds.add(rail.id)
+    seenTitles.add(normalizedTitle)
+    return true
+  })
+
+  const PROMOTED_ORDER: Record<string, number> = {
+    'made-for-you': 0,
+    'off-the-radar': 1,
+  }
+  const renderRails = [...uniqueRails]
+    .sort((a, b) => {
+      const aRank = PROMOTED_ORDER[a.rail.id] ?? 100
+      const bRank = PROMOTED_ORDER[b.rail.id] ?? 100
+      return aRank - bRank
+    })
+    .map((entry, index) => ({ ...entry, position: index }))
 
   return (
     <div className="min-h-screen bg-background text-text">
