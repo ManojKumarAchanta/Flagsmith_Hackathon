@@ -138,12 +138,12 @@ jobs:
             --treatment-pct "${{ inputs.treatment_pct || '10' }}"
             --control-pct "${{ inputs.control_pct || '10' }}"
           )
-          [ "${{ inputs.seed_catalogue != false }}" = "true" ] && ARGS+=(--seed-catalogue)
-          [ "${{ inputs.onboard_users != false }}" = "true" ] && ARGS+=(--onboard-users)
-          [ "${{ inputs.flush_users == true }}" = "true" ] && ARGS+=(--flush-users)
-          [ "${{ inputs.run_rollout != false }}" = "true" ] && ARGS+=(--run-rollout)
-          [ "${{ inputs.recompute_scores != false }}" = "true" ] && ARGS+=(--recompute-scores)
-          [ "${{ inputs.async_tail != false }}" = "true" ] && ARGS+=(--async)
+          [ "${{ inputs.seed_catalogue }}" = "true" ] && ARGS+=(--seed-catalogue)
+          [ "${{ inputs.onboard_users }}" = "true" ] && ARGS+=(--onboard-users)
+          [ "${{ inputs.flush_users }}" = "true" ] && ARGS+=(--flush-users)
+          [ "${{ inputs.run_rollout }}" = "true" ] && ARGS+=(--run-rollout)
+          [ "${{ inputs.recompute_scores }}" = "true" ] && ARGS+=(--recompute-scores)
+          [ "${{ inputs.async_tail }}" = "true" ] && ARGS+=(--async)
           python3 server/scripts/seed_ops.py "${ARGS[@]}"
 
       - name: Summary
