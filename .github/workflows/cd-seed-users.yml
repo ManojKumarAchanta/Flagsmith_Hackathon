@@ -122,47 +122,24 @@ jobs:
           aws lambda wait function-updated \
             --function-name "${{ steps.tf.outputs.ops_function }}"
 
-      - name: Run seed and rollout operations
+      - name: Run seed and rollout operations via seed_ops.py
         run: |
-          FUNCTION_NAME="${{ steps.tf.outputs.ops_function }}"
-          invoke_ops() {
-            TASK="$1"
-            JOB_ID="$2"
-            PAYLOAD="$3"
-            REQUEST="{\"jobId\":\"${JOB_ID}\",\"task\":\"${TASK}\",\"payload\":${PAYLOAD}}"
-            ERROR="$(aws lambda invoke \
-              --function-name "$FUNCTION_NAME" \
-              --cli-binary-format raw-in-base64-out \
-              --invocation-type RequestResponse \
-              --payload "$REQUEST" \
-              --cli-read-timeout 900 \
-              --query FunctionError \
-              --output text \
-              "/tmp/${TASK}.json")"
-            cat "/tmp/${TASK}.json"
-            if [ "$ERROR" != "None" ]; then
-              return 1
-            fi
-          }
-
-          if [ "${{ inputs.seed_catalogue != false }}" = "true" ]; then
-            invoke_ops seed_catalogue 00000000-0000-4000-8000-000000000101 '{}'
-          fi
-
-          if [ "${{ inputs.onboard_users != false }}" = "true" ]; then
-            ONBOARD_PAYLOAD="{\"total\":${{ inputs.total_users || '6000' }},\"active\":${{ inputs.active_users || '4000' }},\"seed\":${{ inputs.seed || '2026' }},\"flush\":${{ inputs.flush_users == true }}}"
-            invoke_ops onboard_users 00000000-0000-4000-8000-000000000102 "$ONBOARD_PAYLOAD"
-          fi
-
-          if [ "${{ inputs.run_rollout != false }}" = "true" ]; then
-            ROLLOUT_PAYLOAD="{\"base\":\"total\",\"treatmentPct\":${{ inputs.treatment_pct || '10' }},\"controlPct\":${{ inputs.control_pct || '10' }}}"
-            invoke_ops rollout 00000000-0000-4000-8000-000000000103 "$ROLLOUT_PAYLOAD"
-          fi
-
-          if [ "${{ inputs.recompute_scores != false }}" = "true" ]; then
-            invoke_ops recompute_scores 00000000-0000-4000-8000-000000000104 '{}'
-            invoke_ops refresh_analytics 00000000-0000-4000-8000-000000000105 '{}'
-          fi
+          python3 -m pip install -q boto3
+          ARGS=(
+            --function-name "${{ steps.tf.outputs.ops_function }}"
+            --region "${{ secrets.AWS_REGION || 'ap-southeast-2' }}"
+            --total-users "${{ inputs.total_users || '6000' }}"
+            --active-users "${{ inputs.active_users || '4000' }}"
+            --seed "${{ inputs.seed || '2026' }}"
+            --treatment-pct "${{ inputs.treatment_pct || '10' }}"
+            --control-pct "${{ inputs.control_pct || '10' }}"
+          )
+          [ "${{ inputs.seed_catalogue != false }}" = "true" ] && ARGS+=(--seed-catalogue)
+          [ "${{ inputs.onboard_users != false }}" = "true" ] && ARGS+=(--onboard-users)
+          [ "${{ inputs.flush_users == true }}" = "true" ] && ARGS+=(--flush-users)
+          [ "${{ inputs.run_rollout != false }}" = "true" ] && ARGS+=(--run-rollout)
+          [ "${{ inputs.recompute_scores != false }}" = "true" ] && ARGS+=(--recompute-scores)
+          python3 server/scripts/seed_ops.py "${ARGS[@]}"
 
       - name: Summary
         run: |
