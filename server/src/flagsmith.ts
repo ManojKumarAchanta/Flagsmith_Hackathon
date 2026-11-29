@@ -22,9 +22,9 @@ export interface FlagsmithIdentity {
   genrePreference: string[]
 }
 
-export async function syncFlagsmithIdentity(identity: FlagsmithIdentity): Promise<void> {
-  if (!client) return
-  await client.getIdentityFlags(identity.userId, {
+export async function syncFlagsmithIdentity(identity: FlagsmithIdentity): Promise<Segment | null> {
+  if (!client) return null
+  const flags = await client.getIdentityFlags(identity.userId, {
     segment: identity.segment,
     country: identity.country,
     region: identity.region,
@@ -32,6 +32,11 @@ export async function syncFlagsmithIdentity(identity: FlagsmithIdentity): Promis
     isActive: identity.isActive,
     genrePreference: JSON.stringify(identity.genrePreference),
   })
+  const value = flags.getFeatureValue('dynamic_rails_experiment')
+  if (value === 'treatment' || value === 'control' || value === 'outside') {
+    return value
+  }
+  return null
 }
 
 export async function checkFlagsmith(): Promise<'ok' | 'not_configured'> {

@@ -42,7 +42,7 @@ export function Login() {
   const dispatch = useAppDispatch()
   const navigate = useNavigate()
 
-  const applyApiAuth = (response: Awaited<ReturnType<typeof authService.authenticate>>) => {
+  const applyApiAuth = async (response: Awaited<ReturnType<typeof authService.authenticate>>) => {
     dispatch(login({
       user: {
         id: response.user.userId,
@@ -57,6 +57,18 @@ export function Login() {
     }))
     dispatch(setSegment(response.user.segment))
     dispatch(setSessionId(response.sessionId))
+    await dispatch(resolveExperiment({
+      userId: response.user.userId,
+      traits: {
+        country: response.user.country,
+        region: response.user.region,
+        lastLogin: response.user.lastLogin,
+        isActive: true,
+        platform: detectedDevice,
+        genrePreference: response.user.genrePreference.map(Number).filter(Number.isFinite),
+      },
+    })).catch(() => undefined)
+    dispatch(setSegment(response.user.segment))
   }
 
   const submitSignIn = async () => {
@@ -65,7 +77,7 @@ export function Login() {
     try {
       if (isApiConfigured) {
         const response = await authService.authenticate(customId.trim() || selected, loginPassword || undefined)
-        applyApiAuth(response)
+        await applyApiAuth(response)
       } else {
         const user = authService.findUser(selected) ?? {
           id: customId.trim() || 'guest', name: 'Guest', country: 'United States',
@@ -111,7 +123,7 @@ export function Login() {
         language: locale.language,
         deviceType: detectedDevice,
       })
-      applyApiAuth(response)
+      await applyApiAuth(response)
       navigate('/')
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : 'Unable to sign up.')

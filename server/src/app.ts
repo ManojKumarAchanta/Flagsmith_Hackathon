@@ -242,23 +242,31 @@ export async function buildApp(): Promise<FastifyInstance> {
       session_id: sessionId, user_id: user.id, segment: user.segment,
       started_at: now, ended_at: null, active_seconds: 0, device_type: user.device_type,
     }).execute()
-    await syncFlagsmithIdentity({
+    const flagsmithSegment = await syncFlagsmithIdentity({
       userId: updatedUser.external_id, segment: updatedUser.segment,
       country: updatedUser.country, region: updatedUser.region,
       lastLogin, isActive, genrePreference: updatedUser.genre_preference,
-    }).catch((error: unknown) => request.log.warn({ err: error }, 'Flagsmith identity sync failed'))
+    }).catch((error: unknown) => {
+      request.log.warn({ err: error }, 'Flagsmith identity sync failed')
+      return null
+    })
+    const effectiveSegment = flagsmithSegment ?? updatedUser.segment
+    if (flagsmithSegment && flagsmithSegment !== updatedUser.segment) {
+      await db.updateTable('users').set({ segment: flagsmithSegment, segment_assigned_at: now }).where('id', '=', updatedUser.id).execute()
+      await db.updateTable('sessions').set({ segment: flagsmithSegment }).where('session_id', '=', sessionId).execute()
+    }
     const token = await reply.jwtSign({ sub: updatedUser.id, sessionId }, { expiresIn: '12h' })
-    if (updatedUser.segment !== 'outside') {
+    if (effectiveSegment !== 'outside') {
       await saveEvent({
         eventId: randomUUID(), timestamp: now.toISOString(), userId: updatedUser.external_id,
         sessionId, deviceType: updatedUser.device_type, eventType: 'login', genreIds: [],
-      }, { id: updatedUser.id, segment: updatedUser.segment, country: updatedUser.country, region: updatedUser.region })
+      }, { id: updatedUser.id, segment: effectiveSegment, country: updatedUser.country, region: updatedUser.region })
     }
     return {
       token,
       user: {
         userId: updatedUser.external_id, name: updatedUser.name, country: updatedUser.country,
-        region: updatedUser.region, language: updatedUser.language, segment: updatedUser.segment,
+        region: updatedUser.region, language: updatedUser.language, segment: effectiveSegment,
         lastLogin, isActive, genrePreference: updatedUser.genre_preference,
       },
       sessionId,
