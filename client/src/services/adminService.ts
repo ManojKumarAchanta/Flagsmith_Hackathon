@@ -152,4 +152,25 @@ export const adminService = {
     apiRequest(`/admin/jobs/${encodeURIComponent(jobId)}`, {
       headers: { 'X-Admin-Key': adminKey },
     }),
+
+  runRollout: (
+    adminKey: string,
+    payload: { base: 'total' | 'active'; treatmentPct: number; controlPct: number; dryRun?: boolean },
+  ): Promise<{ dryRun?: boolean; treatment?: number; control?: number; outside?: number; jobId?: string }> =>
+    apiRequest('/admin/rollout', {
+      method: 'POST',
+      headers: { 'X-Admin-Key': adminKey },
+      body: JSON.stringify(payload),
+    }),
+
+  getRolloutStatus: (adminKey: string): Promise<{
+    segments: Array<{ segment: Segment; users: string; active_users: string; inactive_users: string }>
+    lastFlagsmithSync: { status: string; result: Record<string, unknown> | null; error: string | null; updated_at: string } | null
+  }> =>
+    apiRequest('/analytics/rollout-status', {
+      headers: { 'X-Admin-Key': adminKey },
+    }),
+
+  getHealth: (): Promise<{ status: string; database: string; flagsmith: string; version: string }> =>
+    apiRequest('/health'),
 }

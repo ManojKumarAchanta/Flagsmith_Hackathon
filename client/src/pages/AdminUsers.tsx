@@ -11,6 +11,13 @@ import type { Segment } from '@/types/experiment'
 
 const ADMIN_KEY_STORAGE = 'stage-admin-key'
 const REGIONS = ['', 'IN', 'US', 'KR', 'JP', 'FR', 'ES', 'BR', 'MX'] as const
+const EXPERIMENT_FEATURES = [
+  { id: 'dynamic_rails_experiment', label: 'dynamic_rails_experiment', kind: 'Multivariate (treatment / control / outside)' },
+  { id: 'app_theme', label: 'app_theme', kind: 'String (aurora-emerald / velvet-saffron / royal-amethyst / crimson-noir)' },
+  { id: 'experiment_config', label: 'experiment_config', kind: 'JSON (railTileLimit, genrePopup, activeWindowDays)' },
+] as const
+
+const FLAGSMITH_DASHBOARD_URL = (import.meta.env.VITE_FLAGSMITH_API_URL as string | undefined)?.replace(/\/api\/v1\/?$/, '') || ''
 
 const SEGMENT_BADGE: Record<Segment, string> = {
   treatment: 'bg-green-700/80 text-white',
@@ -46,6 +53,15 @@ export function AdminUsers() {
   const [activityLoading, setActivityLoading] = useState(false)
   const [jobMessage, setJobMessage] = useState('')
   const [runningJob, setRunningJob] = useState(false)
+
+  const [selectedFeature, setSelectedFeature] = useState<string>(EXPERIMENT_FEATURES[0].id)
+  const [treatmentPct, setTreatmentPct] = useState(10)
+  const [controlPct, setControlPct] = useState(10)
+  const [rolloutBase, setRolloutBase] = useState<'total' | 'active'>('total')
+  const [rolloutPreview, setRolloutPreview] = useState<{ treatment: number; control: number; outside: number } | null>(null)
+  const [flagsmithStatus, setFlagsmithStatus] = useState<string>('checking…')
+  const [lastSyncInfo, setLastSyncInfo] = useState<string>('')
+  const [liveUplift, setLiveUplift] = useState<{ multiple: number | null; target: number } | null>(null)
 
   const loadUsers = useCallback(async (keyToUse: string) => {
     if (!keyToUse) return
@@ -89,6 +105,20 @@ export function AdminUsers() {
           setData(result)
           setError('')
         }
+        const [health, rolloutStatus, overview] = await Promise.all([
+          adminService.getHealth().catch(() => null),
+          adminService.getRolloutStatus(adminKey).catch(() => null),
+          adminService.getAnalyticsOverview(adminKey).catch(() => null),
+        ])
+        if (!cancelled) {
+          if (health) setFlagsmithStatus(health.flagsmith)
+          if (rolloutStatus?.lastFlagsmithSync) {
+            setLastSyncInfo(`${rolloutStatus.lastFlagsmithSync.status} (${new Date(rolloutStatus.lastFlagsmithSync.updated_at).toLocaleTimeString()})`)
+          }
+          if (overview) {
+            setLiveUplift({ multiple: overview.upliftMultiple, target: overview.targetMultiple })
+          }
+        }
       } catch (err) {
         if (cancelled) return
         setError(err instanceof Error ? err.message : 'Failed to load users')
@@ -131,6 +161,35 @@ export function AdminUsers() {
       setJobMessage(`Queued ${task} (job ${jobId.slice(0, 8)}…)`)
     } catch (err) {
       setJobMessage(err instanceof Error ? err.message : `Failed to start ${task}`)
+    } finally {
+      setRunningJob(false)
+    }
+  }
+
+  const handleRollout = async (dryRun: boolean) => {
+    if (treatmentPct + controlPct > 100) {
+      setJobMessage('Treatment % + Control % cannot exceed 100%.')
+      return
+    }
+    setRunningJob(true)
+    setJobMessage(dryRun ? 'Calculating rollout preview…' : `Applying ${treatmentPct}% treatment / ${controlPct}% control & syncing Flagsmith…`)
+    try {
+      const res = await adminService.runRollout(adminKey, {
+        base: rolloutBase,
+        treatmentPct,
+        controlPct,
+        dryRun,
+      })
+      if (dryRun && res.treatment !== undefined && res.control !== undefined && res.outside !== undefined) {
+        setRolloutPreview({ treatment: res.treatment, control: res.control, outside: res.outside })
+        setJobMessage(`Preview for ${selectedFeature}: ${res.treatment} treatment, ${res.control} control, ${res.outside} outside.`)
+      } else {
+        setRolloutPreview(null)
+        setJobMessage(`Rollout queued (job ${res.jobId?.slice(0, 8) ?? 'ok'}) — syncing cohorts to Flagsmith.`)
+        void loadUsers(adminKey)
+      }
+    } catch (err) {
+      setJobMessage(err instanceof Error ? err.message : 'Rollout failed')
     } finally {
       setRunningJob(false)
     }
@@ -220,51 +279,155 @@ export function AdminUsers() {
           </form>
         ) : (
           <>
-            <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/10 bg-surface p-4">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="mr-2 text-xs font-semibold uppercase tracking-wider text-muted">Operations:</span>
-                <button
-                  type="button"
-                  disabled={runningJob}
-                  onClick={() => void runAdminOperation('onboard_users', { total: 6000, active: 4000, seed: 2026, flush: true })}
-                  className="rounded bg-elevated px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary disabled:opacity-50"
-                >
-                  Flush & Reseed 6k Users
-                </button>
-                <button
-                  type="button"
-                  disabled={runningJob}
-                  onClick={() => void runAdminOperation('rollout', { base: 'total', treatmentPct: 10, controlPct: 10 })}
-                  className="rounded bg-elevated px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary disabled:opacity-50"
-                >
-                  Run 10/10 Rollout
-                </button>
-                <button
-                  type="button"
-                  disabled={runningJob}
-                  onClick={() => void runAdminOperation('recompute_scores')}
-                  className="rounded bg-elevated px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary disabled:opacity-50"
-                >
-                  Recompute Scores
-                </button>
-                <button
-                  type="button"
-                  disabled={runningJob}
-                  onClick={() => void runAdminOperation('flagsmith_sync')}
-                  className="rounded bg-elevated px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary disabled:opacity-50"
-                >
-                  Sync Flagsmith
-                </button>
-                <button
-                  type="button"
-                  disabled={runningJob}
-                  onClick={() => void runAdminOperation('refresh_analytics')}
-                  className="rounded bg-elevated px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary disabled:opacity-50"
-                >
-                  Refresh Analytics
-                </button>
+            <div className="mt-6 grid gap-4 lg:grid-cols-3">
+              <div className="rounded-lg border border-white/10 bg-surface p-4 lg:col-span-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-bold text-white">Feature Rollout & Flagsmith Sync</h2>
+                    <p className="text-xs text-muted">Assign exact treatment / control percentages and push cohorts to self-hosted Flagsmith</p>
+                  </div>
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className={`rounded-full px-2.5 py-0.5 font-semibold ${flagsmithStatus === 'ok' ? 'bg-green-700/70 text-white' : 'bg-elevated text-muted'}`}>
+                      Flagsmith: {flagsmithStatus}
+                    </span>
+                    {FLAGSMITH_DASHBOARD_URL && (
+                      <a
+                        href={FLAGSMITH_DASHBOARD_URL}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="rounded border border-white/15 bg-elevated px-2.5 py-1 font-medium text-white hover:border-primary"
+                      >
+                        Open Flagsmith UI ↗
+                      </a>
+                    )}
+                  </div>
+                </div>
+
+                <div className="mt-4 grid gap-3 sm:grid-cols-4">
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-[11px] font-semibold uppercase text-muted">Experiment Feature</label>
+                    <select
+                      value={selectedFeature}
+                      onChange={(event) => setSelectedFeature(event.target.value)}
+                      className="w-full rounded border border-white/15 bg-elevated px-3 py-2 text-xs text-white focus:border-primary focus:outline-none"
+                    >
+                      {EXPERIMENT_FEATURES.map((feat) => (
+                        <option key={feat.id} value={feat.id} className="bg-surface text-white">
+                          {feat.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold uppercase text-muted">Treatment %</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={treatmentPct}
+                      onChange={(event) => setTreatmentPct(Math.max(0, Math.min(100, Number(event.target.value))))}
+                      className="w-full rounded border border-white/15 bg-elevated px-3 py-2 text-xs text-white focus:border-primary focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold uppercase text-muted">Control %</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={controlPct}
+                      onChange={(event) => setControlPct(Math.max(0, Math.min(100, Number(event.target.value))))}
+                      className="w-full rounded border border-white/15 bg-elevated px-3 py-2 text-xs text-white focus:border-primary focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={rolloutBase}
+                      onChange={(event) => setRolloutBase(event.target.value as 'total' | 'active')}
+                      className="rounded border border-white/15 bg-elevated px-2.5 py-1.5 text-xs text-white"
+                    >
+                      <option value="total" className="bg-surface text-white">Base: Total Users</option>
+                      <option value="active" className="bg-surface text-white">Base: Active Only</option>
+                    </select>
+                    <button
+                      type="button"
+                      disabled={runningJob}
+                      onClick={() => void handleRollout(true)}
+                      className="rounded border border-white/15 bg-elevated px-3 py-1.5 font-semibold text-white hover:border-primary disabled:opacity-50"
+                    >
+                      Preview Split
+                    </button>
+                    <button
+                      type="button"
+                      disabled={runningJob}
+                      onClick={() => void handleRollout(false)}
+                      className="rounded bg-primary px-3.5 py-1.5 font-bold text-white hover:bg-hover disabled:opacity-50"
+                    >
+                      Apply Rollout & Sync Flagsmith
+                    </button>
+                  </div>
+                  <span className="text-muted">
+                    Outside: {Math.max(0, 100 - treatmentPct - controlPct)}%
+                    {lastSyncInfo ? ` · Last sync: ${lastSyncInfo}` : ''}
+                  </span>
+                </div>
+
+                {rolloutPreview && (
+                  <div className="mt-3 flex gap-4 rounded bg-elevated/60 px-3 py-2 text-xs">
+                    <span className="text-green-400">Treatment: <strong>{rolloutPreview.treatment}</strong></span>
+                    <span className="text-blue-400">Control: <strong>{rolloutPreview.control}</strong></span>
+                    <span className="text-muted">Outside: <strong>{rolloutPreview.outside}</strong></span>
+                  </div>
+                )}
               </div>
-              {jobMessage && <span className="text-xs text-accent">{jobMessage}</span>}
+
+              <div className="flex flex-col justify-between rounded-lg border border-white/10 bg-surface p-4">
+                <div>
+                  <h2 className="text-base font-bold text-white">Live Experiment Uplift</h2>
+                  <p className="mt-1 text-3xl font-black text-white">
+                    {liveUplift?.multiple !== null && liveUplift?.multiple !== undefined ? `${liveUplift.multiple.toFixed(2)}x` : '—'}
+                  </p>
+                  <p className="mt-1 text-xs text-muted">
+                    Target: {liveUplift?.target ?? 10}x engagement/user vs control
+                  </p>
+                </div>
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <Link
+                    to="/analytics"
+                    className="rounded bg-primary px-3 py-1.5 text-xs font-bold text-white hover:bg-hover"
+                  >
+                    Open Full Analytics →
+                  </Link>
+                  <button
+                    type="button"
+                    disabled={runningJob}
+                    onClick={() => void runAdminOperation('recompute_scores')}
+                    className="rounded bg-elevated px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary disabled:opacity-50"
+                  >
+                    Recompute Scores
+                  </button>
+                  <button
+                    type="button"
+                    disabled={runningJob}
+                    onClick={() => void runAdminOperation('flagsmith_sync')}
+                    className="rounded bg-elevated px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary disabled:opacity-50"
+                  >
+                    Sync Flagsmith
+                  </button>
+                  <button
+                    type="button"
+                    disabled={runningJob}
+                    onClick={() => void runAdminOperation('refresh_analytics')}
+                    className="rounded bg-elevated px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary disabled:opacity-50"
+                  >
+                    Refresh Analytics
+                  </button>
+                </div>
+                {jobMessage && <p className="mt-2 text-xs text-accent">{jobMessage}</p>}
+              </div>
             </div>
 
             {data && (
