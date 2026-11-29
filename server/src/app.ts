@@ -254,7 +254,7 @@ export async function buildApp(): Promise<FastifyInstance> {
       userId: updatedUser.external_id, segment: updatedUser.segment,
       country: updatedUser.country, region: updatedUser.region,
       lastLogin, isActive, genrePreference: updatedUser.genre_preference,
-    }).catch((error: unknown) => {
+    }, { includeSegmentTrait: false }).catch((error: unknown) => {
       request.log.warn({ err: error }, 'Flagsmith identity sync failed')
       return null
     })
