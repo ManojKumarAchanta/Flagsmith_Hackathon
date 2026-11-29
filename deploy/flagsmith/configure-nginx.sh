@@ -17,12 +17,18 @@ with open('/etc/nginx/sites-available/flagsmith', 'w', encoding='utf-8') as conf
     config.write(f'''server {{
     listen 8000 default_server;
     server_name _;
+    gzip on;
+    gzip_comp_level 5;
+    gzip_min_length 256;
+    gzip_types text/plain text/css application/json application/javascript text/xml application/xml image/svg+xml;
     if ($http_x_origin_verify != "{secret}") {{ return 403; }}
     location / {{
         proxy_pass http://127.0.0.1:8001;
+        proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto https;
+        proxy_connect_timeout 10s;
         proxy_read_timeout 60s;
     }}
 }}

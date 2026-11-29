@@ -224,6 +224,16 @@ resource "aws_cloudfront_distribution" "flagsmith" {
     cache_policy_id          = aws_cloudfront_cache_policy.disabled.id
     origin_request_policy_id = "216adef6-5c7f-47e4-b989-5492eafa07d3"
   }
+  ordered_cache_behavior {
+    path_pattern             = "/static/*"
+    target_origin_id         = "flagsmith-ec2"
+    viewer_protocol_policy   = "redirect-to-https"
+    allowed_methods          = ["GET", "HEAD", "OPTIONS"]
+    cached_methods           = ["GET", "HEAD"]
+    compress                 = true
+    cache_policy_id          = "658327ea-f89d-4fab-a63d-7e88639e58f6"
+    origin_request_policy_id = "216adef6-5c7f-47e4-b989-5492eafa07d3"
+  }
   restrictions {
     geo_restriction {
       restriction_type = "none"
