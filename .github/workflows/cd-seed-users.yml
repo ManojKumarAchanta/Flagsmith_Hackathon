@@ -22,11 +22,11 @@ on:
       total_users:
         description: Total synthetic users to onboard
         type: string
-        default: '6000'
+        default: '3000'
       active_users:
         description: Active synthetic users to onboard
         type: string
-        default: '4000'
+        default: '1000'
       seed:
         description: Deterministic PRNG seed
         type: string
@@ -38,11 +38,11 @@ on:
       treatment_pct:
         description: Treatment cohort percentage
         type: string
-        default: '10'
+        default: '5'
       control_pct:
         description: Control cohort percentage
         type: string
-        default: '10'
+        default: '5'
       recompute_scores:
         description: Recompute personalized scores and refresh analytics
         type: boolean

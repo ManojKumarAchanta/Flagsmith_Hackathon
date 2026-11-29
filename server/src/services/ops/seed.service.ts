@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { sql } from 'kysely'
 import catalogue from '../../../../client/public/drama_catalogue.json' with { type: 'json' }
 import { config } from '../../config.js'
 import { buildRealisticName } from '../../constants/names.constants.js'
@@ -87,17 +88,28 @@ export async function onboardUsers(
   }
 
   if (flush) {
-    await db.transaction().execute(async (trx) => {
-      const mockUserIds = trx.selectFrom('users').select('id').where('external_id', 'like', 'mock-user-%')
-      await trx.deleteFrom('events').where('user_id', 'in', mockUserIds).execute()
-      await trx.deleteFrom('sessions').where('user_id', 'in', mockUserIds).execute()
-      await trx.deleteFrom('user_item_scores').where('user_id', 'in', mockUserIds).execute()
-      await trx.deleteFrom('user_genre_affinity').where('user_id', 'in', mockUserIds).execute()
-      await trx.deleteFrom('user_country_affinity').where('user_id', 'in', mockUserIds).execute()
-      await trx.deleteFrom('user_rail_ranking').where('user_id', 'in', mockUserIds).execute()
-      await trx.deleteFrom('dirty_users').where('user_id', 'in', mockUserIds).execute()
-      await trx.deleteFrom('users').where('external_id', 'like', 'mock-user-%').execute()
-    })
+    const mockUsers = await db
+      .selectFrom('users')
+      .select('id')
+      .where('external_id', 'like', 'mock-user-%')
+      .execute()
+    const mockIds = mockUsers.map((user) => user.id)
+    const FLUSH_BATCH_SIZE = 25
+
+    for (let index = 0; index < mockIds.length; index += FLUSH_BATCH_SIZE) {
+      const batchIds = mockIds.slice(index, index + FLUSH_BATCH_SIZE)
+      const batchArray = sql<string[]>`ARRAY[${sql.join(batchIds)}]::uuid[]`
+      await db.transaction().execute(async (trx) => {
+        await sql`DELETE FROM events WHERE user_id = ANY(${batchArray})`.execute(trx)
+        await sql`DELETE FROM sessions WHERE user_id = ANY(${batchArray})`.execute(trx)
+        await sql`DELETE FROM user_item_scores WHERE user_id = ANY(${batchArray})`.execute(trx)
+        await sql`DELETE FROM user_genre_affinity WHERE user_id = ANY(${batchArray})`.execute(trx)
+        await sql`DELETE FROM user_country_affinity WHERE user_id = ANY(${batchArray})`.execute(trx)
+        await sql`DELETE FROM user_rail_ranking WHERE user_id = ANY(${batchArray})`.execute(trx)
+        await sql`DELETE FROM dirty_users WHERE user_id = ANY(${batchArray})`.execute(trx)
+        await sql`DELETE FROM users WHERE id = ANY(${batchArray})`.execute(trx)
+      })
+    }
   }
 
   const random = seededRandom(seed)
