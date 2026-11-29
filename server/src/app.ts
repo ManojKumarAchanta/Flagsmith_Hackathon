@@ -167,8 +167,13 @@ export async function buildApp(): Promise<FastifyInstance> {
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() })
 
     const externalId = parsed.data.externalId?.trim() || `user-${randomUUID().slice(0, 8)}`
+    const normalizedEmail = parsed.data.email?.trim().toLowerCase() || null
     const existing = await db.selectFrom('users').select('id').where('external_id', '=', externalId).executeTakeFirst()
     if (existing) return reply.code(409).send({ error: 'User ID already exists' })
+    if (normalizedEmail) {
+      const existingEmail = await db.selectFrom('users').select('id').where('email', '=', normalizedEmail).executeTakeFirst()
+      if (existingEmail) return reply.code(409).send({ error: 'Email already exists' })
+    }
 
     const now = new Date()
     const lastLogin = now.toISOString()
@@ -176,7 +181,7 @@ export async function buildApp(): Promise<FastifyInstance> {
     const createdUser = await db.insertInto('users').values({
       external_id: externalId,
       name: parsed.data.name,
-      email: parsed.data.email ?? null,
+      email: normalizedEmail,
       country: parsed.data.country,
       region: parsed.data.region.toUpperCase(),
       language: parsed.data.language,
