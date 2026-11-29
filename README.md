@@ -1,14 +1,85 @@
-# Flagsmith Hackathon
+# ZUVIRA — Flagsmith Hackathon
 
-Stage is a streaming-catalogue demo with country-aware home rails, server-managed experiment cohorts, personalized recommendations, and a Flagsmith integration.
+**ZUVIRA** is a country-aware streaming & discovery platform (with a 6,400-title international catalogue across 8 regions) built around **server-managed A/B experimentation, personalized recommendations, and a self-hosted Flagsmith integration**.
+
+## Use Case & Product Story
+
+- **The Problem**: Shipping a new recommendation engine to 100% of streaming viewers at once is risky—if recommendations miss user tastes, engagement drops. Teams need a safe, measurable way to roll out personalization to a small cohort first, compare against a control group, and adjust UI/theme/experiment rules without redeploying code.
+- **How ZUVIRA Solves It**:
+  - **Baseline vs. Personalized Cohorts**: `control` and `outside` users see 5 curated regional/trending rails; `treatment` users unlock dynamic **Made for You** (time-decayed collaborative & affinity scoring) and **Off the Radar** (high-rated hidden gems) rails plus dynamic rail re-ranking.
+  - **Authentic Viewer Experience**: 60fps 3-layer parallax hero carousel, scroll-reveal rails, automatic browser device & locale detection on sign-up, live home-country switching, and user-customizable or Flagsmith-controlled color themes (`app_theme`).
+  - **Hidden Admin & Experiment Analytics Portal** (`/admin`, `/admin/users`, `/analytics`, gated by `X-Admin-Key`): Inspect all 6,000+ users (with masked IDs & password status toggleable via eye button), view live session/event activity, trigger ops jobs, and evaluate CTR, engagement funnel, Welch's t-test / two-proportion z-test, and uplift multiple.
+
+## Architecture
+
+```mermaid
+flowchart TB
+    User["Viewer / Admin Browser"]
+
+    subgraph AWS_Edge["AWS Edge & CDN"]
+        CF_App["CloudFront (App)\nSPA + /svc/* API"]
+        CF_FS["CloudFront (Flagsmith)\nSelf-Hosted Dashboard & API"]
+    end
+
+    subgraph Frontend_S3["Static Hosting"]
+        S3_FE["S3 Bucket\nZUVIRA React/Vite SPA"]
+    end
+
+    subgraph VPC["AWS VPC (10.40.0.0/16)"]
+        APIGW["API Gateway HTTP API\n/svc/*"]
+
+        subgraph Private_Subnets["Private Subnets (Zero NAT Gateway)"]
+            L_API["Lambda: api\nFastify 5 + JWT + Origin Verify"]
+            L_OPS["Lambda: ops\nSeed, Onboard, Rollout, Scoring"]
+            L_MIG["Lambda: migrate\nIdempotent SQL Runner"]
+            RDS["RDS PostgreSQL 16 (db.t4g.micro)\nDBs: 'app' & 'flagsmith'"]
+            VPCE["VPC Endpoints\n(S3 Gateway + Lambda Interface)"]
+        end
+
+        subgraph Public_Subnet["Public Subnet"]
+            EC2_FS["EC2 t3.small (Self-Hosted Flagsmith)\nNginx :8000 (X-Origin-Verify) -> Docker :8001"]
+        end
+    end
+
+    EB["EventBridge Scheduler\n15m: recompute_scores\n1h: refresh_analytics\n1d: refresh_active"]
+    GHA["GitHub Actions (4 CD Pipelines)\ncd-frontend | cd-backend | cd-seed-users | cd-flagsmith"]
+
+    User -->|"HTTPS /"| CF_App
+    User -->|"HTTPS /api/v1 & UI"| CF_FS
+    CF_App -->|"OAC"| S3_FE
+    CF_App -->|"X-Origin-Verify"| APIGW --> L_API
+    CF_FS -->|"X-Origin-Verify :8000"| EC2_FS
+    L_API -->|"TLS verify-full"| RDS
+    L_API -->|"Async Event"| L_OPS
+    L_API -->|"Private IP :8001"| EC2_FS
+    L_OPS --> RDS
+    L_OPS -->|"Sync Traits"| EC2_FS
+    L_MIG --> RDS
+    EC2_FS --> RDS
+    EB --> L_OPS
+    GHA --> S3_FE
+    GHA --> L_API
+    GHA --> L_OPS
+    GHA -->|"SSM SendCommand"| EC2_FS
+```
+
+## Technical Highlights
+
+- **Frontend (`client/`)**: React 18, TypeScript, Redux Toolkit (5 slices + batched telemetry listener), Tailwind CSS with runtime CSS-variable themes (`aurora-emerald`, `velvet-saffron`, `royal-amethyst`, `crimson-noir`, plus custom color pickers), Flagsmith JS SDK, and scroll/mouse parallax.
+- **Backend (`server/`)**: Fastify 5, Kysely + PostgreSQL, salted `scrypt` password hashing, 12-hour JWT user auth, `X-Admin-Key` admin/analytics auth, and modular AWS Lambda packages (`api`, `ops`, `migrate`) plus standalone Python batched migration runner (`server/scripts/migrate.py`).
+- **Infrastructure & Split CD (`infra/terraform/`, `.github/workflows/`)**:
+  - `cd-frontend.yml`: Builds and syncs `client/dist` to S3 + invalidates CloudFront.
+  - `cd-backend.yml`: Builds & deploys `api` and `migrate` Lambdas, with optional async migration trigger.
+  - `cd-seed-users.yml`: Builds & deploys `ops` Lambda and runs catalogue seeding, 6,000-user realistic-name onboarding (with optional flush), cohort rollout, and score recomputation.
+  - `cd-flagsmith.yml`: Uploads Flagsmith config/scripts to S3 and refreshes Docker containers on EC2 via AWS SSM.
 
 ## Repository layout
 
 - `client/`: React/Vite frontend.
-- `server/`: Fastify API, PostgreSQL migrations, background operations, metrics, and Flagsmith integration.
+- `server/`: Fastify API, PostgreSQL migrations, modular ops services, Lambdas, metrics, and Flagsmith integration.
 - `infra/terraform/`: Terraform root for networking, database, compute, edge delivery, schedules, and IAM.
 - `deploy/flagsmith/`: Flagsmith container configuration and EC2 bootstrap scripts.
-- `.github/workflows/`: continuous integration and manual deployment.
+- `.github/workflows/`: CI checks and 4 independent service CD workflows (`cd-frontend.yml`, `cd-backend.yml`, `cd-seed-users.yml`, `cd-flagsmith.yml`, plus full-stack `deploy.yml`).
 
 The API and frontend are built and deployed together. The frontend calls `/svc/v1`; Vite proxies that path to the local API, and CloudFront routes it to API Gateway in AWS.
 
