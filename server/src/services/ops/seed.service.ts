@@ -90,25 +90,35 @@ export async function onboardUsers(
   if (flush) {
     const mockUsers = await db
       .selectFrom('users')
-      .select('id')
+      .select(['id', 'segment'])
       .where('external_id', 'like', 'mock-user-%')
       .execute()
     const mockIds = mockUsers.map((user) => user.id)
-    const FLUSH_BATCH_SIZE = 25
+    const scoredIds = mockUsers.filter((user) => user.segment === 'treatment').map((user) => user.id)
+    console.log(JSON.stringify({ event: 'onboard_flush_start', mockCount: mockIds.length, scoredCount: scoredIds.length }))
 
-    for (let index = 0; index < mockIds.length; index += FLUSH_BATCH_SIZE) {
-      const batchIds = mockIds.slice(index, index + FLUSH_BATCH_SIZE)
+    const SCORE_DELETE_BATCH = 100
+    for (let index = 0; index < scoredIds.length; index += SCORE_DELETE_BATCH) {
+      const batchIds = scoredIds.slice(index, index + SCORE_DELETE_BATCH)
+      const batchArray = sql<string[]>`ARRAY[${sql.join(batchIds)}]::uuid[]`
+      await sql`DELETE FROM user_item_scores WHERE user_id = ANY(${batchArray})`.execute(db)
+      console.log(JSON.stringify({ event: 'onboard_flush_scores_progress', deletedUsers: Math.min(index + SCORE_DELETE_BATCH, scoredIds.length), total: scoredIds.length }))
+    }
+
+    const USER_DELETE_BATCH = 1000
+    for (let index = 0; index < mockIds.length; index += USER_DELETE_BATCH) {
+      const batchIds = mockIds.slice(index, index + USER_DELETE_BATCH)
       const batchArray = sql<string[]>`ARRAY[${sql.join(batchIds)}]::uuid[]`
       await db.transaction().execute(async (trx) => {
         await sql`DELETE FROM events WHERE user_id = ANY(${batchArray})`.execute(trx)
         await sql`DELETE FROM sessions WHERE user_id = ANY(${batchArray})`.execute(trx)
-        await sql`DELETE FROM user_item_scores WHERE user_id = ANY(${batchArray})`.execute(trx)
         await sql`DELETE FROM user_genre_affinity WHERE user_id = ANY(${batchArray})`.execute(trx)
         await sql`DELETE FROM user_country_affinity WHERE user_id = ANY(${batchArray})`.execute(trx)
         await sql`DELETE FROM user_rail_ranking WHERE user_id = ANY(${batchArray})`.execute(trx)
         await sql`DELETE FROM dirty_users WHERE user_id = ANY(${batchArray})`.execute(trx)
         await sql`DELETE FROM users WHERE id = ANY(${batchArray})`.execute(trx)
       })
+      console.log(JSON.stringify({ event: 'onboard_flush_users_progress', deletedUsers: Math.min(index + USER_DELETE_BATCH, mockIds.length), total: mockIds.length }))
     }
   }
 
@@ -140,6 +150,7 @@ export async function onboardUsers(
     }
   })
 
+  console.log(JSON.stringify({ event: 'onboard_insert_start', total, active }))
   await db.transaction().execute(async (trx) => {
     for (let index = 0; index < users.length; index += ONBOARD_DEFAULTS.BATCH_SIZE) {
       await trx
@@ -158,8 +169,10 @@ export async function onboardUsers(
           })),
         )
         .execute()
+      console.log(JSON.stringify({ event: 'onboard_insert_progress', inserted: Math.min(index + ONBOARD_DEFAULTS.BATCH_SIZE, users.length), total }))
     }
   })
 
+  console.log(JSON.stringify({ event: 'onboard_complete', total, active, flushed: flush }))
   return { total, active, inactive: total - active, flushed: flush }
 }
