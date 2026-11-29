@@ -6,7 +6,7 @@ on:
       bootstrap_demo_data:
         description: Seed the catalogue and 6,000 demo users, and allocate the experiment
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: read
