@@ -88,37 +88,61 @@ export async function onboardUsers(
   }
 
   if (flush) {
-    const mockUsers = await db
+    const realUser = await db
       .selectFrom('users')
-      .select(['id', 'segment'])
-      .where('external_id', 'like', 'mock-user-%')
-      .execute()
-    const mockIds = mockUsers.map((user) => user.id)
-    const scoredIds = mockUsers.filter((user) => user.segment === 'treatment').map((user) => user.id)
-    console.log(JSON.stringify({ event: 'onboard_flush_start', mockCount: mockIds.length, scoredCount: scoredIds.length }))
+      .select('id')
+      .where('external_id', 'not like', 'mock-user-%')
+      .limit(1)
+      .executeTakeFirst()
 
-    const SCORE_DELETE_BATCH = 100
-    for (let index = 0; index < scoredIds.length; index += SCORE_DELETE_BATCH) {
-      const batchIds = scoredIds.slice(index, index + SCORE_DELETE_BATCH)
-      const batchArray = sql<string[]>`ARRAY[${sql.join(batchIds)}]::uuid[]`
-      await sql`DELETE FROM user_item_scores WHERE user_id = ANY(${batchArray})`.execute(db)
-      console.log(JSON.stringify({ event: 'onboard_flush_scores_progress', deletedUsers: Math.min(index + SCORE_DELETE_BATCH, scoredIds.length), total: scoredIds.length }))
-    }
+    if (!realUser) {
+      console.log(JSON.stringify({ event: 'onboard_flush_truncate_start' }))
+      await sql`
+        TRUNCATE TABLE
+          events,
+          sessions,
+          user_item_scores,
+          user_genre_affinity,
+          user_country_affinity,
+          user_rail_ranking,
+          dirty_users,
+          users
+        RESTART IDENTITY CASCADE
+      `.execute(db)
+      console.log(JSON.stringify({ event: 'onboard_flush_truncate_done' }))
+    } else {
+      const mockUsers = await db
+        .selectFrom('users')
+        .select(['id', 'segment'])
+        .where('external_id', 'like', 'mock-user-%')
+        .execute()
+      const mockIds = mockUsers.map((user) => user.id)
+      const scoredIds = mockUsers.filter((user) => user.segment === 'treatment').map((user) => user.id)
+      console.log(JSON.stringify({ event: 'onboard_flush_start', mockCount: mockIds.length, scoredCount: scoredIds.length }))
 
-    const USER_DELETE_BATCH = 1000
-    for (let index = 0; index < mockIds.length; index += USER_DELETE_BATCH) {
-      const batchIds = mockIds.slice(index, index + USER_DELETE_BATCH)
-      const batchArray = sql<string[]>`ARRAY[${sql.join(batchIds)}]::uuid[]`
-      await db.transaction().execute(async (trx) => {
-        await sql`DELETE FROM events WHERE user_id = ANY(${batchArray})`.execute(trx)
-        await sql`DELETE FROM sessions WHERE user_id = ANY(${batchArray})`.execute(trx)
-        await sql`DELETE FROM user_genre_affinity WHERE user_id = ANY(${batchArray})`.execute(trx)
-        await sql`DELETE FROM user_country_affinity WHERE user_id = ANY(${batchArray})`.execute(trx)
-        await sql`DELETE FROM user_rail_ranking WHERE user_id = ANY(${batchArray})`.execute(trx)
-        await sql`DELETE FROM dirty_users WHERE user_id = ANY(${batchArray})`.execute(trx)
-        await sql`DELETE FROM users WHERE id = ANY(${batchArray})`.execute(trx)
-      })
-      console.log(JSON.stringify({ event: 'onboard_flush_users_progress', deletedUsers: Math.min(index + USER_DELETE_BATCH, mockIds.length), total: mockIds.length }))
+      const SCORE_DELETE_BATCH = 100
+      for (let index = 0; index < scoredIds.length; index += SCORE_DELETE_BATCH) {
+        const batchIds = scoredIds.slice(index, index + SCORE_DELETE_BATCH)
+        const batchArray = sql<string[]>`ARRAY[${sql.join(batchIds)}]::uuid[]`
+        await sql`DELETE FROM user_item_scores WHERE user_id = ANY(${batchArray})`.execute(db)
+        console.log(JSON.stringify({ event: 'onboard_flush_scores_progress', deletedUsers: Math.min(index + SCORE_DELETE_BATCH, scoredIds.length), total: scoredIds.length }))
+      }
+
+      const USER_DELETE_BATCH = 1000
+      for (let index = 0; index < mockIds.length; index += USER_DELETE_BATCH) {
+        const batchIds = mockIds.slice(index, index + USER_DELETE_BATCH)
+        const batchArray = sql<string[]>`ARRAY[${sql.join(batchIds)}]::uuid[]`
+        await db.transaction().execute(async (trx) => {
+          await sql`DELETE FROM events WHERE user_id = ANY(${batchArray})`.execute(trx)
+          await sql`DELETE FROM sessions WHERE user_id = ANY(${batchArray})`.execute(trx)
+          await sql`DELETE FROM user_genre_affinity WHERE user_id = ANY(${batchArray})`.execute(trx)
+          await sql`DELETE FROM user_country_affinity WHERE user_id = ANY(${batchArray})`.execute(trx)
+          await sql`DELETE FROM user_rail_ranking WHERE user_id = ANY(${batchArray})`.execute(trx)
+          await sql`DELETE FROM dirty_users WHERE user_id = ANY(${batchArray})`.execute(trx)
+          await sql`DELETE FROM users WHERE id = ANY(${batchArray})`.execute(trx)
+        })
+        console.log(JSON.stringify({ event: 'onboard_flush_users_progress', deletedUsers: Math.min(index + USER_DELETE_BATCH, mockIds.length), total: mockIds.length }))
+      }
     }
   }
 
@@ -151,27 +175,37 @@ export async function onboardUsers(
   })
 
   console.log(JSON.stringify({ event: 'onboard_insert_start', total, active }))
-  await db.transaction().execute(async (trx) => {
-    for (let index = 0; index < users.length; index += ONBOARD_DEFAULTS.BATCH_SIZE) {
-      await trx
-        .insertInto('users')
-        .values(users.slice(index, index + ONBOARD_DEFAULTS.BATCH_SIZE))
-        .onConflict((conflict) =>
-          conflict.column('external_id').doUpdateSet((eb) => ({
-            name: eb.ref('excluded.name'),
-            country: eb.ref('excluded.country'),
-            region: eb.ref('excluded.region'),
-            language: eb.ref('excluded.language'),
-            device_type: eb.ref('excluded.device_type'),
-            last_login_at: eb.ref('excluded.last_login_at'),
-            is_active: eb.ref('excluded.is_active'),
-            bucket: eb.ref('excluded.bucket'),
-          })),
-        )
-        .execute()
-      console.log(JSON.stringify({ event: 'onboard_insert_progress', inserted: Math.min(index + ONBOARD_DEFAULTS.BATCH_SIZE, users.length), total }))
-    }
-  })
+  await sql`
+    INSERT INTO users (
+      external_id, name, email, country, region, language,
+      device_type, last_login_at, is_active, segment, bucket,
+      segment_assigned_at, genre_preference, is_admin
+    )
+    SELECT
+      u.external_id, u.name, NULL, u.country, u.region, u.language,
+      u.device_type::text, u.last_login_at, u.is_active, 'outside'::segment, u.bucket,
+      NULL, ARRAY[]::text[], false
+    FROM UNNEST(
+      ${users.map((u) => u.external_id)}::text[],
+      ${users.map((u) => u.name)}::text[],
+      ${users.map((u) => u.country)}::text[],
+      ${users.map((u) => u.region)}::text[],
+      ${users.map((u) => u.language)}::text[],
+      ${users.map((u) => u.device_type)}::text[],
+      ${users.map((u) => u.last_login_at.toISOString())}::timestamptz[],
+      ${users.map((u) => u.is_active)}::boolean[],
+      ${users.map((u) => u.bucket)}::numeric[]
+    ) AS u(external_id, name, country, region, language, device_type, last_login_at, is_active, bucket)
+    ON CONFLICT (external_id) DO UPDATE SET
+      name = EXCLUDED.name,
+      country = EXCLUDED.country,
+      region = EXCLUDED.region,
+      language = EXCLUDED.language,
+      device_type = EXCLUDED.device_type,
+      last_login_at = EXCLUDED.last_login_at,
+      is_active = EXCLUDED.is_active,
+      bucket = EXCLUDED.bucket
+  `.execute(db)
 
   console.log(JSON.stringify({ event: 'onboard_complete', total, active, flushed: flush }))
   return { total, active, inactive: total - active, flushed: flush }
