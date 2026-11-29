@@ -1,7 +1,7 @@
 import flagsmith from 'flagsmith'
 import type { ExperimentConfig, Segment } from '@/types/experiment'
 import { defaultExperimentConfig } from '@/config/defaultExperimentConfig'
-import { CUSTOM_THEME_STORAGE_KEY, THEME_STORAGE_KEY, applyTheme, resolveThemeId, type CustomThemeColors } from '@/config/theme.config'
+import { applyTheme, resolveThemeId } from '@/config/theme.config'
 
 export interface FlagsmithTraits {
   country: string
@@ -15,29 +15,13 @@ export interface FlagsmithTraits {
 export const resolveVariantSegment = (variant: unknown): Segment =>
   variant === 'treatment' || variant === 'control' ? variant : 'outside'
 
-function readSavedCustomColors(): CustomThemeColors | null {
-  if (typeof localStorage === 'undefined') return null
-  try {
-    const raw = localStorage.getItem(CUSTOM_THEME_STORAGE_KEY)
-    return raw ? (JSON.parse(raw) as CustomThemeColors) : null
-  } catch {
-    return null
-  }
-}
-
 function applyResolvedTheme(remoteTheme: unknown): void {
-  const localOverride = typeof localStorage !== 'undefined' ? localStorage.getItem(THEME_STORAGE_KEY) : null
-  const themeId = resolveThemeId(localOverride ?? remoteTheme ?? defaultExperimentConfig.theme)
-  applyTheme(themeId, readSavedCustomColors())
+  const themeId = resolveThemeId(remoteTheme ?? defaultExperimentConfig.theme)
+  applyTheme(themeId)
 }
 
 export const flagsmithService = {
   async initTheme(): Promise<void> {
-    const localOverride = typeof localStorage !== 'undefined' ? localStorage.getItem(THEME_STORAGE_KEY) : null
-    if (localOverride) {
-      applyTheme(resolveThemeId(localOverride), readSavedCustomColors())
-      return
-    }
     const environmentId = import.meta.env.VITE_FLAGSMITH_ENVIRONMENT_ID as string | undefined
     if (!environmentId) {
       applyTheme(resolveThemeId(defaultExperimentConfig.theme))

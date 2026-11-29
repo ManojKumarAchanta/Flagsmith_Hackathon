@@ -8,15 +8,6 @@ import { BrandLogo } from '@/components/common/BrandLogo'
 import { authService } from '@/services/authService'
 import { isApiConfigured } from '@/services/apiService'
 import { SUPPORTED_LOCATIONS, detectBrowserLocation } from '@/utils/browserContext'
-import {
-  CUSTOM_THEME_STORAGE_KEY,
-  DEFAULT_THEME_ID,
-  THEMES,
-  THEME_STORAGE_KEY,
-  applyCustomColors,
-  applyTheme,
-  type ThemeId,
-} from '@/config/theme.config'
 
 export function Navbar() {
   const dispatch = useAppDispatch()
@@ -32,9 +23,6 @@ export function Navbar() {
   const [locationRegion, setLocationRegion] = useState(user?.region ?? 'IN')
   const [savingLocation, setSavingLocation] = useState(false)
   const [locationNotice, setLocationNotice] = useState('')
-  const [activeTheme, setActiveTheme] = useState<ThemeId>(() => (localStorage.getItem(THEME_STORAGE_KEY) as ThemeId) || DEFAULT_THEME_ID)
-  const [customPrimary, setCustomPrimary] = useState('#FF6B35')
-  const [customAccent, setCustomAccent] = useState('#2EC4B6')
   const menuRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -232,80 +220,6 @@ export function Navbar() {
                   </button>
                 </div>
                 {locationNotice && <p className="mt-2 text-xs text-green-400">{locationNotice}</p>}
-              </div>
-              <div className="col-span-2 rounded-lg border border-white/10 bg-elevated/60 p-3">
-                <div className="flex items-center justify-between">
-                  <p className="text-xs uppercase text-muted">Theme Palette</p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      localStorage.removeItem(THEME_STORAGE_KEY)
-                      localStorage.removeItem(CUSTOM_THEME_STORAGE_KEY)
-                      applyTheme(DEFAULT_THEME_ID)
-                      setActiveTheme(DEFAULT_THEME_ID)
-                    }}
-                    className="text-xs font-semibold text-primary hover:underline"
-                  >
-                    Reset Default
-                  </button>
-                </div>
-                <div className="mt-2 grid grid-cols-2 gap-2">
-                  {(Object.values(THEMES)).map((theme) => (
-                    <button
-                      key={theme.id}
-                      type="button"
-                      onClick={() => {
-                        localStorage.setItem(THEME_STORAGE_KEY, theme.id)
-                        localStorage.removeItem(CUSTOM_THEME_STORAGE_KEY)
-                        applyTheme(theme.id)
-                        setActiveTheme(theme.id)
-                      }}
-                      className={`flex items-center justify-between rounded border px-2.5 py-2 text-left text-xs transition ${
-                        activeTheme === theme.id
-                          ? 'border-primary bg-primary/15 font-semibold text-white'
-                          : 'border-white/10 bg-surface text-muted hover:text-white'
-                      }`}
-                    >
-                      <span>{theme.label}</span>
-                      <span
-                        className="h-3 w-3 rounded-full"
-                        style={{ backgroundColor: `rgb(${theme.colors.primary})` }}
-                      />
-                    </button>
-                  ))}
-                </div>
-                <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-white/10 pt-3 text-xs">
-                  <label className="flex items-center gap-1.5 text-muted">
-                    <span>Primary</span>
-                    <input
-                      type="color"
-                      value={customPrimary}
-                      onChange={(event) => {
-                        const value = event.target.value
-                        setCustomPrimary(value)
-                        const next = { primary: value, accent: customAccent }
-                        localStorage.setItem(CUSTOM_THEME_STORAGE_KEY, JSON.stringify(next))
-                        applyCustomColors(next)
-                      }}
-                      className="h-6 w-8 cursor-pointer rounded border border-white/15 bg-transparent"
-                    />
-                  </label>
-                  <label className="flex items-center gap-1.5 text-muted">
-                    <span>Accent</span>
-                    <input
-                      type="color"
-                      value={customAccent}
-                      onChange={(event) => {
-                        const value = event.target.value
-                        setCustomAccent(value)
-                        const next = { primary: customPrimary, accent: value }
-                        localStorage.setItem(CUSTOM_THEME_STORAGE_KEY, JSON.stringify(next))
-                        applyCustomColors(next)
-                      }}
-                      className="h-6 w-8 cursor-pointer rounded border border-white/15 bg-transparent"
-                    />
-                  </label>
-                </div>
               </div>
               <div className="col-span-2 rounded-lg border border-white/10 bg-elevated/60 p-3">
                 <p className="text-xs uppercase text-muted">Last Sign In</p>
