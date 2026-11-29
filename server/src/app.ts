@@ -219,7 +219,15 @@ export async function buildApp(): Promise<FastifyInstance> {
     })
   })
 
-  app.post('/svc/v1/auth/login', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (request, reply) => {
+  app.post('/svc/v1/auth/login', {
+    config: {
+      rateLimit: {
+        max: 10,
+        timeWindow: '1 minute',
+        allowList: (request: FastifyRequest) => constantTimeEqual(config.ADMIN_KEY, request.headers['x-admin-key']),
+      },
+    },
+  }, async (request, reply) => {
     const parsed = loginSchema.safeParse(request.body)
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() })
     const user = await db.selectFrom('users').selectAll().where('external_id', '=', parsed.data.externalId).executeTakeFirst()
@@ -421,7 +429,13 @@ export async function buildApp(): Promise<FastifyInstance> {
 
   app.post('/svc/v1/metrics/events', {
     preHandler: [app.authenticate],
-    config: { rateLimit: { max: 60, timeWindow: '1 minute' } },
+    config: {
+      rateLimit: {
+        max: 60,
+        timeWindow: '1 minute',
+        allowList: (request: FastifyRequest) => constantTimeEqual(config.ADMIN_KEY, request.headers['x-admin-key']),
+      },
+    },
   }, async (request, reply) => {
     const parsed = eventBatchSchema.safeParse(request.body)
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() })
