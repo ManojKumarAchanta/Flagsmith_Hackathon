@@ -14,17 +14,17 @@ The app demonstrates a measured rollout of personalized discovery instead of ena
 
 ## Screenshots
 
-The screenshots below are arranged as a horizontal gallery. Scroll across the row to browse; select any image to open it at full size.
+Scroll horizontally to browse the larger screenshots; select any image to open it at full size.
 
 <table>
   <tr>
-    <td><a href="./docs/screenshots/01-sign-in.png"><img src="./docs/screenshots/01-sign-in.png" width="320" alt="ZUVIRA sign-in page" /></a><br /><strong>Sign in</strong></td>
-    <td><a href="./docs/screenshots/02-sign-up.png"><img src="./docs/screenshots/02-sign-up.png" width="320" alt="ZUVIRA account creation page" /></a><br /><strong>Create an account</strong></td>
-    <td><a href="./docs/screenshots/03-admin-rollout.png"><img src="./docs/screenshots/03-admin-rollout.png" width="320" alt="Admin rollout controls and experiment summary" /></a><br /><strong>Rollout controls</strong></td>
-    <td><a href="./docs/screenshots/04-admin-users.png"><img src="./docs/screenshots/04-admin-users.png" width="320" alt="Admin user and activity table" /></a><br /><strong>Users &amp; activity</strong></td>
-    <td><a href="./docs/screenshots/05-experiment-analytics.png"><img src="./docs/screenshots/05-experiment-analytics.png" width="320" alt="Experiment analytics dashboard" /></a><br /><strong>Experiment analytics</strong></td>
-    <td><a href="./docs/screenshots/06-flagsmith-features.png"><img src="./docs/screenshots/06-flagsmith-features.png" width="320" alt="Flagsmith feature flags for the ZUVIRA project" /></a><br /><strong>Flagsmith feature flags</strong></td>
-    <td><a href="./docs/screenshots/07-flagsmith-identities.png"><img src="./docs/screenshots/07-flagsmith-identities.png" width="320" alt="Flagsmith identities for the ZUVIRA environment" /></a><br /><strong>Flagsmith identities</strong></td>
+    <td><a href="./docs/screenshots/01-sign-in.png"><img src="./docs/screenshots/01-sign-in.png" width="500" alt="ZUVIRA sign-in page" /></a><br /><strong>Sign in</strong></td>
+    <td><a href="./docs/screenshots/02-sign-up.png"><img src="./docs/screenshots/02-sign-up.png" width="500" alt="ZUVIRA account creation page" /></a><br /><strong>Create an account</strong></td>
+    <td><a href="./docs/screenshots/03-admin-rollout.png"><img src="./docs/screenshots/03-admin-rollout.png" width="500" alt="Admin rollout controls and experiment summary" /></a><br /><strong>Rollout controls</strong></td>
+    <td><a href="./docs/screenshots/04-admin-users.png"><img src="./docs/screenshots/04-admin-users.png" width="500" alt="Admin user and activity table" /></a><br /><strong>Users &amp; activity</strong></td>
+    <td><a href="./docs/screenshots/05-experiment-analytics.png"><img src="./docs/screenshots/05-experiment-analytics.png" width="500" alt="Experiment analytics dashboard" /></a><br /><strong>Experiment analytics</strong></td>
+    <td><a href="./docs/screenshots/06-flagsmith-features.png"><img src="./docs/screenshots/06-flagsmith-features.png" width="500" alt="Flagsmith feature flags for the ZUVIRA project" /></a><br /><strong>Flagsmith feature flags</strong></td>
+    <td><a href="./docs/screenshots/07-flagsmith-identities.png"><img src="./docs/screenshots/07-flagsmith-identities.png" width="500" alt="Flagsmith identities for the ZUVIRA environment" /></a><br /><strong>Flagsmith identities</strong></td>
   </tr>
 </table>
 
