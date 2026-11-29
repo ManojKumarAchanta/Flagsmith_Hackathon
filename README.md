@@ -1,14 +1,32 @@
-# ZUVIRA — Flagsmith Hackathon
+# ZUVIRA — Streaming Discovery & Experimentation
 
-**ZUVIRA** is a country-aware streaming & discovery platform (with a 6,400-title international catalogue across 8 regions) built around **server-managed A/B experimentation, personalized recommendations, and a self-hosted Flagsmith integration**.
+ZUVIRA is a country-aware streaming discovery demo built to show how feature flags and controlled experiments can shape a product experience. It combines a 6,400-title catalogue spanning eight regions, a React/Vite client, a Fastify/PostgreSQL API, and an optional self-hosted Flagsmith service.
 
-## Use Case & Product Story
+## Product overview
 
-- **The Problem**: Shipping a new recommendation engine to 100% of streaming viewers at once is risky—if recommendations miss user tastes, engagement drops. Teams need a safe, measurable way to roll out personalization to a small cohort first, compare against a control group, and adjust UI/theme/experiment rules without redeploying code.
-- **How ZUVIRA Solves It**:
-  - **Baseline vs. Personalized Cohorts**: `control` and `outside` users see 5 curated regional/trending rails; `treatment` users unlock dynamic **Made for You** (time-decayed collaborative & affinity scoring) and **Off the Radar** (high-rated hidden gems) rails plus dynamic rail re-ranking.
-  - **Authentic Viewer Experience**: 60fps 3-layer parallax hero carousel, scroll-reveal rails, automatic browser device & locale detection on sign-up, live home-country switching, and user-customizable or Flagsmith-controlled color themes (`app_theme`).
-  - **Hidden Admin & Experiment Analytics Portal** (`/admin`, `/admin/users`, `/analytics`, gated by `X-Admin-Key`): Inspect all 6,000+ users (with masked IDs & password status toggleable via eye button), view live session/event activity, trigger ops jobs, and evaluate CTR, engagement funnel, Welch's t-test / two-proportion z-test, and uplift multiple.
+The app demonstrates a measured rollout of personalized discovery instead of enabling a new recommendation experience for every viewer at once:
+
+- **Three experiment cohorts:** `treatment`, `control`, and `outside`. All cohorts can see shared discovery rails; the treatment cohort also receives personalized **Made for You** and **Off the Radar** rails.
+- **Regional discovery:** The home page includes country-specific popular titles alongside trending and top-rated movie and TV rails. Users can update their home country; the `app_theme` Flagsmith flag controls the app's color theme.
+- **Viewer accounts:** Sign in with a seeded mock profile or create an account through the API. Sign-up detects the browser device and preselects a country from its locale; users can choose another country before creating the account.
+- **Experiment operations:** Admins can preview or apply cohort allocations, synchronize identities and flags with Flagsmith, inspect user activity, and review engagement analytics.
+- **Measurement:** The app tracks sessions and discovery interactions. The analytics page reports cohort engagement, click-through rates, funnel stages, country activity, and uplift using live server data when available.
+
+## Screenshots
+
+The screenshots below are arranged as a horizontal gallery. Scroll across the row to browse; select any image to open it at full size.
+
+<table>
+  <tr>
+    <td><a href="./docs/screenshots/01-sign-in.png"><img src="./docs/screenshots/01-sign-in.png" width="320" alt="ZUVIRA sign-in page" /></a><br /><strong>Sign in</strong></td>
+    <td><a href="./docs/screenshots/02-sign-up.png"><img src="./docs/screenshots/02-sign-up.png" width="320" alt="ZUVIRA account creation page" /></a><br /><strong>Create an account</strong></td>
+    <td><a href="./docs/screenshots/03-admin-rollout.png"><img src="./docs/screenshots/03-admin-rollout.png" width="320" alt="Admin rollout controls and experiment summary" /></a><br /><strong>Rollout controls</strong></td>
+    <td><a href="./docs/screenshots/04-admin-users.png"><img src="./docs/screenshots/04-admin-users.png" width="320" alt="Admin user and activity table" /></a><br /><strong>Users &amp; activity</strong></td>
+    <td><a href="./docs/screenshots/05-experiment-analytics.png"><img src="./docs/screenshots/05-experiment-analytics.png" width="320" alt="Experiment analytics dashboard" /></a><br /><strong>Experiment analytics</strong></td>
+    <td><a href="./docs/screenshots/06-flagsmith-features.png"><img src="./docs/screenshots/06-flagsmith-features.png" width="320" alt="Flagsmith feature flags for the ZUVIRA project" /></a><br /><strong>Flagsmith feature flags</strong></td>
+    <td><a href="./docs/screenshots/07-flagsmith-identities.png"><img src="./docs/screenshots/07-flagsmith-identities.png" width="320" alt="Flagsmith identities for the ZUVIRA environment" /></a><br /><strong>Flagsmith identities</strong></td>
+  </tr>
+</table>
 
 ## Architecture
 
@@ -65,8 +83,8 @@ flowchart TB
 
 ## Technical Highlights
 
-- **Frontend (`client/`)**: React 18, TypeScript, Redux Toolkit (5 slices + batched telemetry listener), Tailwind CSS with runtime CSS-variable themes (`aurora-emerald`, `velvet-saffron`, `royal-amethyst`, `crimson-noir`, plus custom color pickers), Flagsmith JS SDK, and scroll/mouse parallax.
-- **Backend (`server/`)**: Fastify 5, Kysely + PostgreSQL, salted `scrypt` password hashing, 12-hour JWT user auth, `X-Admin-Key` admin/analytics auth, and modular AWS Lambda packages (`api`, `ops`, `migrate`) plus standalone Python batched migration runner (`server/scripts/migrate.py`).
+- **Frontend (`client/`)**: React 18, TypeScript, Redux Toolkit (five feature slices plus batched telemetry), Tailwind CSS with runtime CSS-variable themes, the Flagsmith JS SDK, an automatically advancing featured-title carousel, and scroll/mouse parallax. Flagsmith can configure the theme and experiment settings remotely.
+- **Backend (`server/`)**: Fastify 5, Kysely + PostgreSQL, salted `scrypt` password hashing, 12-hour JWT user auth, `X-Admin-Key`-protected admin operations, and JWT- or key-authorized analytics endpoints. AWS Lambda packages separate the API, operations jobs, and migrations; a Python migration runner is also available at `server/scripts/migrate.py`.
 - **Infrastructure & Split CD (`infra/terraform/`, `.github/workflows/`)**:
   - `cd-frontend.yml`: Builds and syncs `client/dist` to S3 + invalidates CloudFront.
   - `cd-backend.yml`: Builds & deploys `api` and `migrate` Lambdas, with optional async migration trigger.
