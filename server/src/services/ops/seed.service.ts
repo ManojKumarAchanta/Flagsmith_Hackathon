@@ -85,7 +85,17 @@ export async function onboardUsers(
   }
 
   if (flush) {
-    await db.deleteFrom('users').where('external_id', 'like', 'mock-user-%').execute()
+    await db.transaction().execute(async (trx) => {
+      const mockUserIds = trx.selectFrom('users').select('id').where('external_id', 'like', 'mock-user-%')
+      await trx.deleteFrom('events').where('user_id', 'in', mockUserIds).execute()
+      await trx.deleteFrom('sessions').where('user_id', 'in', mockUserIds).execute()
+      await trx.deleteFrom('user_item_scores').where('user_id', 'in', mockUserIds).execute()
+      await trx.deleteFrom('user_genre_affinity').where('user_id', 'in', mockUserIds).execute()
+      await trx.deleteFrom('user_country_affinity').where('user_id', 'in', mockUserIds).execute()
+      await trx.deleteFrom('user_rail_ranking').where('user_id', 'in', mockUserIds).execute()
+      await trx.deleteFrom('dirty_users').where('user_id', 'in', mockUserIds).execute()
+      await trx.deleteFrom('users').where('external_id', 'like', 'mock-user-%').execute()
+    })
   }
 
   const random = seededRandom(seed)
