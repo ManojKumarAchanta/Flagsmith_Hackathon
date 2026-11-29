@@ -24,6 +24,7 @@ DEFAULT_JOB_IDS = {
     "rollout": "00000000-0000-4000-8000-000000000103",
     "recompute_scores": "00000000-0000-4000-8000-000000000104",
     "refresh_analytics": "00000000-0000-4000-8000-000000000105",
+    "flagsmith_sync": "00000000-0000-4000-8000-000000000106",
 }
 
 
@@ -126,7 +127,7 @@ def main() -> int:
                 "flush": args.flush_users,
             },
         ))
-    run_parallel_tasks(client, args.function_name, phase_one, args.async_invoke)
+    run_parallel_tasks(client, args.function_name, phase_one, False)
 
     if args.run_rollout:
         invoke_task(
@@ -137,11 +138,14 @@ def main() -> int:
                 "base": "total",
                 "treatmentPct": args.treatment_pct,
                 "controlPct": args.control_pct,
+                "skipFlagsmithSync": args.async_invoke,
             },
-            args.async_invoke,
+            False,
         )
 
     phase_three: list[tuple[str, dict[str, Any]]] = []
+    if args.async_invoke and args.run_rollout:
+        phase_three.append(("flagsmith_sync", {}))
     if args.recompute_scores:
         phase_three.append(("recompute_scores", {}))
         phase_three.append(("refresh_analytics", {}))

@@ -47,6 +47,10 @@ on:
         description: Recompute personalized scores and refresh analytics
         type: boolean
         default: true
+      async_tail:
+        description: Run heavy Flagsmith sync and score recomputation asynchronously in Lambda
+        type: boolean
+        default: true
   workflow_call:
     inputs:
       deploy_package:
@@ -139,6 +143,7 @@ jobs:
           [ "${{ inputs.flush_users == true }}" = "true" ] && ARGS+=(--flush-users)
           [ "${{ inputs.run_rollout != false }}" = "true" ] && ARGS+=(--run-rollout)
           [ "${{ inputs.recompute_scores != false }}" = "true" ] && ARGS+=(--recompute-scores)
+          [ "${{ inputs.async_tail != false }}" = "true" ] && ARGS+=(--async)
           python3 server/scripts/seed_ops.py "${ARGS[@]}"
 
       - name: Summary

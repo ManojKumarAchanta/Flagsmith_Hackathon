@@ -50,22 +50,24 @@ export async function seedCatalogue(): Promise<{ seeded: number }> {
     is_upcoming: Boolean(item.release_date && item.release_date > today),
   }))
 
-  for (let index = 0; index < records.length; index += CATALOGUE_SEED_BATCH_SIZE) {
-    await db
-      .insertInto('catalogue_items')
-      .values(records.slice(index, index + CATALOGUE_SEED_BATCH_SIZE))
-      .onConflict((conflict) =>
-        conflict.column('item_key').doUpdateSet((eb) => ({
-          title: eb.ref('excluded.title'),
-          overview: eb.ref('excluded.overview'),
-          release_date: eb.ref('excluded.release_date'),
-          poster_url: eb.ref('excluded.poster_url'),
-          backdrop_url: eb.ref('excluded.backdrop_url'),
-          is_upcoming: eb.ref('excluded.is_upcoming'),
-        })),
-      )
-      .execute()
-  }
+  await db.transaction().execute(async (trx) => {
+    for (let index = 0; index < records.length; index += CATALOGUE_SEED_BATCH_SIZE) {
+      await trx
+        .insertInto('catalogue_items')
+        .values(records.slice(index, index + CATALOGUE_SEED_BATCH_SIZE))
+        .onConflict((conflict) =>
+          conflict.column('item_key').doUpdateSet((eb) => ({
+            title: eb.ref('excluded.title'),
+            overview: eb.ref('excluded.overview'),
+            release_date: eb.ref('excluded.release_date'),
+            poster_url: eb.ref('excluded.poster_url'),
+            backdrop_url: eb.ref('excluded.backdrop_url'),
+            is_upcoming: eb.ref('excluded.is_upcoming'),
+          })),
+        )
+        .execute()
+    }
+  })
 
   return { seeded: records.length }
 }
@@ -126,24 +128,26 @@ export async function onboardUsers(
     }
   })
 
-  for (let index = 0; index < users.length; index += ONBOARD_DEFAULTS.BATCH_SIZE) {
-    await db
-      .insertInto('users')
-      .values(users.slice(index, index + ONBOARD_DEFAULTS.BATCH_SIZE))
-      .onConflict((conflict) =>
-        conflict.column('external_id').doUpdateSet((eb) => ({
-          name: eb.ref('excluded.name'),
-          country: eb.ref('excluded.country'),
-          region: eb.ref('excluded.region'),
-          language: eb.ref('excluded.language'),
-          device_type: eb.ref('excluded.device_type'),
-          last_login_at: eb.ref('excluded.last_login_at'),
-          is_active: eb.ref('excluded.is_active'),
-          bucket: eb.ref('excluded.bucket'),
-        })),
-      )
-      .execute()
-  }
+  await db.transaction().execute(async (trx) => {
+    for (let index = 0; index < users.length; index += ONBOARD_DEFAULTS.BATCH_SIZE) {
+      await trx
+        .insertInto('users')
+        .values(users.slice(index, index + ONBOARD_DEFAULTS.BATCH_SIZE))
+        .onConflict((conflict) =>
+          conflict.column('external_id').doUpdateSet((eb) => ({
+            name: eb.ref('excluded.name'),
+            country: eb.ref('excluded.country'),
+            region: eb.ref('excluded.region'),
+            language: eb.ref('excluded.language'),
+            device_type: eb.ref('excluded.device_type'),
+            last_login_at: eb.ref('excluded.last_login_at'),
+            is_active: eb.ref('excluded.is_active'),
+            bucket: eb.ref('excluded.bucket'),
+          })),
+        )
+        .execute()
+    }
+  })
 
   return { total, active, inactive: total - active, flushed: flush }
 }

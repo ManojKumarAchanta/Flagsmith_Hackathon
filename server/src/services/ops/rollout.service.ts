@@ -126,6 +126,9 @@ export async function rollout(
       .execute()
   })
 
-  const sync = await syncAllFlagsmithIdentities()
+  const skipFlagsmithSync = (payload as Record<string, unknown>).skipFlagsmithSync === true
+  const sync = skipFlagsmithSync
+    ? { total: 0, succeeded: 0, failed: 0, skipped: true }
+    : await syncAllFlagsmithIdentities()
   return { treatment: treatmentCount, control: controlCount, outside: outsideCount, flagsmithSync: sync }
 }
